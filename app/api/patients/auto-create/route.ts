@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import { getActor, requestMeta } from "@/lib/server/session";
 import { createPatient, getNextMrn } from "@/lib/server/patients";
-import { randomUUID } from "@/lib/offline/uuid";
+import { nextClientId } from "@/lib/offline/counter";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   await connectDB();
 
   const mrn = await getNextMrn();
-  const clientId = randomUUID();
+  const clientId = await nextClientId();
 
   const result = await createPatient(
     { clientId, mrn, data: { identification: { mrn } } },
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     // Retry once with a fresh MRN.
     if (result.code === "duplicate_mrn") {
       const retryMrn = await getNextMrn();
-      const retryClientId = randomUUID();
+      const retryClientId = await nextClientId();
       const retry = await createPatient(
         { clientId: retryClientId, mrn: retryMrn, data: { identification: { mrn: retryMrn } } },
         actor,

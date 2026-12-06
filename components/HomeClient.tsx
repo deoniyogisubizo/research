@@ -8,13 +8,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Trash2 } from "lucide-react";
+import { Trash2, RefreshCw } from "lucide-react";
 import { db, type PatientLocal } from "@/lib/dexie";
 import {
   listLocalPatients,
   startSyncEngine,
   enqueueCreate,
   deleteLocalPatient,
+  subscribeToSync,
 } from "@/lib/offline/sync-engine";
 import { randomUUID } from "@/lib/offline/uuid";
 import { countCompleteSections } from "@/lib/sections";
@@ -70,7 +71,24 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
   );
 
   const [serverPatients, setServerPatients] = useState<PatientView[]>([]);
+  const [refreshKey, setRefreshKey] = useState(0);
 
+  // Subscribe to sync events to auto-refresh the patient list (debounced)
+  useEffect(() => {
+    let timeoutId: number | undefined;
+    const unsubscribe = subscribeToSync(() => {
+      if (timeoutId) window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => {
+        setRefreshKey((k) => k + 1);
+      }, 300);
+    });
+    return () => {
+      unsubscribe();
+      if (timeoutId) window.clearTimeout(timeoutId);
+    };
+  }, []);
+
+  // Load server patients, re-triggered by refreshKey (sync events)
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
@@ -83,7 +101,7 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshKey]);
 
   useEffect(() => {
     startSyncEngine();
@@ -256,7 +274,6 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
         return next;
       });
       setDeleteTarget(null);
-      router.refresh();
     } catch (err) {
       throw err;
     } finally {
@@ -281,7 +298,6 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
       }
       setSelected(new Set());
       setDeleteMultiple(null);
-      router.refresh();
     } catch (err) {
       throw err;
     } finally {

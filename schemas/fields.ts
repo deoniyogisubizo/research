@@ -15,10 +15,16 @@ function optionsMessage(field: FieldDef): string {
 function enumSchema(field: FieldDef): z.ZodTypeAny {
   const values = (field.options ?? []).map((o) => o.value) as [string, ...string[]];
   if (values.length === 0) return z.string().nullable().optional();
-  return z
+  const base = z
     .enum(values, { message: optionsMessage(field) })
     .nullable()
     .optional();
+  if (!field.required) return base;
+  return base.superRefine((value, ctx) => {
+    if (value === null || value === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field.label} is required.` });
+    }
+  });
 }
 
 function numberSchema(field: FieldDef): z.ZodTypeAny {
@@ -36,7 +42,12 @@ function numberSchema(field: FieldDef): z.ZodTypeAny {
     .nullable()
     .optional()
     .superRefine((value, ctx) => {
-      if (value === null || value === undefined) return;
+      if (value === null || value === undefined) {
+        if (field.required) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field.label} is required.` });
+        }
+        return;
+      }
       if (field.min !== undefined && value < field.min) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -76,28 +87,49 @@ function textSchema(field: FieldDef): z.ZodTypeAny {
       message: "Telephone number must be a Rwandan format, e.g. 07XXXXXXXX",
     });
   }
-  return schema.nullable().optional().transform((v) => (v === undefined ? null : v));
+  const answer = schema.nullable().optional().transform((v) => (v === undefined ? null : v));
+  if (!field.required) return answer;
+  return answer.superRefine((value, ctx) => {
+    const empty = value === null || value === undefined || (typeof value === "string" && value.trim() === "");
+    if (empty) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field.label} is required.` });
+  });
 }
 
 function longTextSchema(field: FieldDef): z.ZodTypeAny {
-  return z
+  const answer = z
     .string({ invalid_type_error: `${field.label} must be text` })
     .trim()
     .max(2000, `${field.label} must be 2000 characters or fewer`)
     .nullable()
     .optional()
     .transform((v) => (v === undefined ? null : v));
+  if (!field.required) return answer;
+  return answer.superRefine((value, ctx) => {
+    const empty = value === null || value === undefined || (typeof value === "string" && value.trim() === "");
+    if (empty) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field.label} is required.` });
+  });
 }
 
 function checkboxSchema(field: FieldDef): z.ZodTypeAny {
   const values = (field.options ?? []).map((o) => o.value) as [string, ...string[]];
   const inner =
     values.length > 0 ? z.enum(values, { message: optionsMessage(field) }) : z.string();
-  return z.array(inner).nullable().optional();
+  const schema = z.array(inner).nullable().optional();
+  if (!field.required) return schema;
+  return schema.superRefine((value, ctx) => {
+    const arr = Array.isArray(value) ? value : [];
+    if (arr.length === 0) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field.label} is required.` });
+  });
 }
 
 function booleanSchema(field: FieldDef): z.ZodTypeAny {
-  return z.boolean().nullable().optional();
+  const schema = z.boolean().nullable().optional();
+  if (!field.required) return schema;
+  return schema.superRefine((value, ctx) => {
+    if (value === null || value === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field.label} is required.` });
+    }
+  });
 }
 
 function numericEnumSchema(field: FieldDef, allowed: number[]): z.ZodTypeAny {

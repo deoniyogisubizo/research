@@ -43,7 +43,7 @@ import { SectionRail } from "./SectionRail";
 import { FieldRenderer } from "./FieldRenderer";
 import { CustomQuestionsForm, CustomQuestionField } from "./CustomQuestionsForm";
 import { db } from "@/lib/dexie";
-import { listConflicts, resolveConflict, saveSectionFields, upsertLocalPatient, startSyncEngine } from "@/lib/offline/sync-engine";
+import { listConflicts, resolveConflict, saveSectionFields, upsertLocalPatient, startSyncEngine, getLocalPatient } from "@/lib/offline/sync-engine";
 import type { ConflictInfo } from "@/lib/dexie";
 import dynamic from "next/dynamic";
 
@@ -179,43 +179,61 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
     if (conflicts && conflicts.length > 0 && !conflict) setConflict(conflicts[0]);
   }, [conflicts, conflict]);
 
+  // After validation errors are set (e.g. Save and Next found problems), move
+  // focus to the first invalid field so the clinician doesn't have to hunt for
+  // it. Runs post-render so the aria-invalid elements exist first.
+  useEffect(() => {
+    if (Object.keys(issues).length === 0) return;
+    const firstError = document.querySelector("[aria-invalid='true']") as HTMLElement | null;
+    if (!firstError) return;
+    firstError.scrollIntoView({ block: "center" });
+    firstError.focus();
+  }, [issues]);
+
+  // Merge local (IndexedDB) data with server data for a section, giving priority to local changes.
+  const mergeSectionData = useCallback(async (sectionId: string, serverData: Record<string, any>): Promise<Record<string, any>> => {
+    const localPatient = await getLocalPatient(patient.clientId);
+    if (!localPatient) return normalizeSection(sectionId, serverData);
+    const localSectionData = localPatient.data?.[sectionDataKey(sectionId)] ?? {};
+    return { ...normalizeSection(sectionId, serverData), ...localSectionData };
+  }, [patient.clientId]);
+
   // Reload the section when navigating between sections. For s9, open today's
   // day (or the latest saved day after the 35-day window).
   useEffect(() => {
-    if (sectionId === "s9") {
-      const entries = followupDailyEntries(patient.data);
-      s9DailyRef.current = entries;
-      setS9Daily(entries);
-      if (s9Anchor) {
-        const day = Math.min(
-          defaultFollowupDay(entries, s9Anchor, s9CurrentDay, legacyS9Flat),
-          s9MaxDay,
-        );
-        setS9Day(day);
-        setSectionData(followupFormEntry(entries, s9Anchor, day, legacyS9Flat));
+    let cancelled = false;
+    const loadSection = async () => {
+      if (sectionId === "s9") {
+        const entries = followupDailyEntries(patient.data);
+        s9DailyRef.current = entries;
+        setS9Daily(entries);
+        if (s9Anchor) {
+          const day = Math.min(
+            defaultFollowupDay(entries, s9Anchor, s9CurrentDay, legacyS9Flat),
+            s9MaxDay,
+          );
+          setS9Day(day);
+          if (!cancelled) setSectionData(followupFormEntry(entries, s9Anchor, day, legacyS9Flat));
+        } else {
+          setS9Day(1);
+          if (!cancelled) setSectionData(followupFieldsFromEntry(patient.data?.s9_followup ?? {}));
+        }
       } else {
-        setS9Day(1);
-        setSectionData(followupFieldsFromEntry(patient.data?.s9_followup ?? {}));
+        const merged = await mergeSectionData(sectionId, patient.data);
+        if (!cancelled) setSectionData(merged);
       }
-    } else {
-      setSectionData(normalizeSection(sectionId, patient.data));
-    }
-    setIssues({});
-    setDirtyKeys(new Set());
-    pendingSave.current = {};
+      if (!cancelled) {
+        setIssues({});
+        setDirtyKeys(new Set());
+        pendingSave.current = {};
+      }
+    };
+    void loadSection();
+    return () => { cancelled = true; };
     // Only re-run when the section changes; s9 edits update patient.data on
     // purpose and must not reset the open day.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sectionId]);
-
-  // Non-s9 sections reload when the server record is refreshed.
-  useEffect(() => {
-    if (sectionId === "s9") return;
-    setSectionData(normalizeSection(sectionId, patient.data));
-    setIssues({});
-    setDirtyKeys(new Set());
-    pendingSave.current = {};
-  }, [patient, sectionId]);
 
   // Never lose the last s9 keystrokes when leaving the page.
   useEffect(() => {
@@ -243,13 +261,16 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
     () => (additionalQuestions.length > 0 ? ORDER : ORDER.filter((id) => id !== "custom")),
     [additionalQuestions.length],
   );
+  const dataKey = sectionDataKey(sectionId);
   const statuses = useMemo(() => {
-    const next = computeSectionStatuses(patient.data);
-    const answers = sectionId === "custom" ? sectionData : (patient.data?.custom ?? {});
+    // Use live data (patient.data + current sectionData) so the rail updates
+    // immediately when a section is completed, without waiting for server response.
+    const liveData = { ...patient.data, [dataKey]: sectionData };
+    const next = computeSectionStatuses(liveData);
+    const answers = sectionId === "custom" ? sectionData : (liveData.custom ?? {});
     next.custom = customQuestionStatus(additionalQuestions, answers);
     return next;
-  }, [patient.data, sectionId, sectionData, additionalQuestions]);
-  const dataKey = sectionDataKey(sectionId);
+  }, [patient.data, sectionId, sectionData, dataKey, additionalQuestions]);
 
   const conditionalVisible = useMemo(
     () => {
@@ -449,8 +470,6 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
         : validateCustomAnswers(sectionQuestions, patient.data?.custom ?? {});
     if (!result.success || !customResult.success) {
       setIssues({ ...result.issues, ...customResult.issues });
-      const firstError = document.querySelector("[aria-invalid='true']");
-      firstError?.scrollIntoView({ block: "center" });
       return;
     }
     // Flush queued writes for this section before moving on, marking it so the
@@ -585,7 +604,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
               itself is centered inside that area (see the wrapper below). */}
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
             <div>
-              <h1 className="text-[20px] font-semibold text-[var(--text)]">
+              <h1 className="text-[24px] font-semibold text-[var(--text)]">
                 {section.num ? `Section ${section.num}. ` : ""}
                 {section.title}
               </h1>
@@ -596,10 +615,10 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
                   s7: "ICU and ward course",
                 };
                 return desc[sectionId] ? (
-                  <p className="mt-0.5 text-[14px] text-[var(--text-muted)]">{desc[sectionId]}</p>
+                  <p className="mt-0.5 text-[16px] text-[var(--text-muted)]">{desc[sectionId]}</p>
                 ) : null;
               })()}
-              <p className="mt-1 text-[14px] text-[var(--text-muted)]">
+              <p className="mt-1 text-[16px] text-[var(--text-muted)]">
                 MRN {patient.mrn} · {patient.names ?? "name not loaded"} · v{patient.version}
               </p>
             </div>
@@ -687,7 +706,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
               numbered continuously from the last registry question. */}
           {sectionQuestions.length > 0 && (
             <div className="mt-4 border-t border-border pt-2">
-              <p className="mb-1 px-1 text-[12px] font-medium uppercase tracking-wide text-muted">
+              <p className="mb-1 px-1 text-[14px] font-medium uppercase tracking-wide text-muted">
                 Added to this section
               </p>
               {sectionQuestions.map((question) => (

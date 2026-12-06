@@ -22,7 +22,7 @@ const config: Config = {
       },
       borderRadius: { DEFAULT: "4px", card: "6px" },
       spacing: { 1: "8px" },
-      fontSize: { base: "14px" },
+      fontSize: { base: "16px" },
       minHeight: { touch: "44px" },
       minWidth: { touch: "44px" },
     },

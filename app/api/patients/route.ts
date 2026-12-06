@@ -13,7 +13,7 @@ warmDB();
 export const dynamic = "force-dynamic";
 
 const createSchema = z.object({
-  clientId: z.string().min(10),
+  clientId: z.string().min(4).max(64),
   mrn: z.string().min(4).max(12),
   data: z.record(z.any()).optional(),
 });

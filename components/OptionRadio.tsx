@@ -97,7 +97,7 @@ export function OptionRadio({
               className="peer sr-only"
             />
             <RadioIcon checked={selected} disabled={disabled} />
-            <span className={`text-[14px] ${selected ? "font-medium" : ""}`}>{option.label}</span>
+            <span className={`text-[16px] ${selected ? "font-medium" : ""}`}>{option.label}</span>
           </label>
         );
       })}

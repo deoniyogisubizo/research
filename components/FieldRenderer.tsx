@@ -64,13 +64,13 @@ export function FieldShell({
     <div className="py-2.5">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2">
         {q !== undefined && (
-          <span className="font-mono text-[14px] tabular-nums text-[var(--text-muted)]">{q}.</span>
+          <span className="font-mono text-[16px] tabular-nums text-[var(--text-muted)]">{q}.</span>
         )}
-        <span className="font-semibold text-[15px] text-[var(--text)]">
+        <span className="font-semibold text-[18px] text-[var(--text)]">
           {label}
           {required && <span className="ml-1 text-[var(--error)]">*</span>}
         </span>
-        {unit && <span className="text-[12px] text-[var(--text-muted)]">({unit})</span>}
+        {unit && <span className="text-[14px] text-[var(--text-muted)]">({unit})</span>}
         {tag && (
           <span className="rounded border border-[var(--border)] px-1 text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
             {tag}
@@ -82,10 +82,10 @@ export function FieldShell({
           </span>
         )}
       </div>
-      {instruction && <p className="mb-2 text-[12px] italic text-[var(--text-muted)]">{instruction}</p>}
+      {instruction && <p className="mb-2 text-[14px] italic text-[var(--text-muted)]">{instruction}</p>}
       <div className="pl-0">{children}</div>
-      {helpText && !error && <p className="mt-1.5 text-[12px] text-[var(--text-muted)]">{helpText}</p>}
-      {error && <p className="mt-1.5 text-[12px] text-[var(--error)]">{error}</p>}
+      {helpText && !error && <p className="mt-1.5 text-[14px] text-[var(--text-muted)]">{helpText}</p>}
+      {error && <p className="mt-1.5 text-[14px] text-[var(--error)]">{error}</p>}
     </div>
   );
 }
@@ -150,7 +150,7 @@ export function FieldRenderer({
                 if (sub.kind === "radio" && sub.options) {
                   return (
                     <div key={sub.key}>
-                      <p className="mb-1.5 text-[13px] font-medium text-[var(--text)]">
+                      <p className="mb-1.5 text-[14px] font-medium text-[var(--text)]">
                         {sub.q !== field.q ? `${sub.q}. ` : ""}
                         {sub.label}
                       </p>
@@ -170,7 +170,7 @@ export function FieldRenderer({
                 if (sub.kind === "select" && sub.searchable) {
                   return (
                     <div key={sub.key}>
-                      <p className="mb-1.5 text-[12px] text-[var(--text-muted)]">{sub.label}</p>
+                      <p className="mb-1.5 text-[13px] text-[var(--text-muted)]">{sub.label}</p>
                       <SearchableSelect
                         id={`${field.key}.${index}.${sub.key}`}
                         label={sub.label}
@@ -185,7 +185,7 @@ export function FieldRenderer({
                 if (sub.kind === "checkbox") {
                   return (
                     <div key={sub.key}>
-                      <p className="mb-1.5 text-[13px] font-medium text-[var(--text)]">{sub.label}</p>
+                      <p className="mb-1.5 text-[14px] font-medium text-[var(--text)]">{sub.label}</p>
                       <OptionCheckbox
                         name={`${field.key}.${index}.${sub.key}`}
                         label={sub.label}
@@ -200,7 +200,7 @@ export function FieldRenderer({
                 if (sub.kind === "text") {
                   return (
                     <div key={sub.key}>
-                      <p className="mb-1.5 text-[13px] font-medium text-[var(--text)]">{sub.label}</p>
+                      <p className="mb-1.5 text-[14px] font-medium text-[var(--text)]">{sub.label}</p>
                       <input
                         id={`${field.key}.${index}.${sub.key}`}
                         type="text"
@@ -219,7 +219,7 @@ export function FieldRenderer({
                 if (sub.kind === "date") {
                   return (
                     <div key={sub.key}>
-                      <p className="mb-1.5 text-[13px] font-medium text-[var(--text)]">{sub.label}</p>
+                      <p className="mb-1.5 text-[14px] font-medium text-[var(--text)]">{sub.label}</p>
                       <DateWithToday
                         id={`${field.key}.${index}.${sub.key}`}
                         label={sub.label}

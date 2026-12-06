@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 const operationSchema = z.object({
   operationId: z.string().min(8),
   type: z.enum(["create", "section-update", "delete", "restore"]),
-  clientId: z.string().min(10),
+  clientId: z.string().min(4).max(64),
   patientId: z.string().optional(),
   mrn: z.string().optional(),
   data: z.record(z.any()).optional(),

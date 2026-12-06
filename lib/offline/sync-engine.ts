@@ -255,6 +255,17 @@ export function scheduleFlush(delayMs = 800): void {
   }, delayMs);
 }
 
+// Callback registry for sync completion events
+const syncCompleteCallbacks: (() => void)[] = [];
+
+export function subscribeToSync(cb: () => void): () => void {
+  syncCompleteCallbacks.push(cb);
+  return () => {
+    const idx = syncCompleteCallbacks.indexOf(cb);
+    if (idx >= 0) syncCompleteCallbacks.splice(idx, 1);
+  }
+}
+
 export async function flush(): Promise<void> {
   // A save can land while a request is already in flight. Remember it and run
   // another round instead of dropping it until the 30 s interval.
@@ -329,6 +340,14 @@ export async function flush(): Promise<void> {
     flushing = false;
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("rhd-sync-state", { detail: { active: false } }));
+      // Notify callbacks that sync completed successfully
+      syncCompleteCallbacks.forEach((cb) => {
+        try {
+          cb();
+        } catch {
+          // ignore callback errors
+        }
+      });
     }
     if (flushRequested) {
       flushRequested = false;
@@ -406,6 +425,7 @@ async function applyResult(op: SyncOp, result: any): Promise<void> {
   }
 
   if (result.code === "conflict" && result.conflicts?.length) {
+    // Auto-resolve conflicts by keeping LOCAL values (this device)
     const info: ConflictInfo = {
       operationId: op.operationId,
       clientId: op.clientId,
@@ -414,8 +434,19 @@ async function applyResult(op: SyncOp, result: any): Promise<void> {
       serverUpdatedAt: result.serverUpdatedAt ?? null,
       createdAt: Date.now(),
     };
-    await db.meta.put({ key: `conflict:${op.operationId}`, value: info });
-    await db.syncQueue.update(op.id!, { state: "conflict", lastError: "Conflict" });
+    const chosen: Record<string, any> = {};
+    for (const conflict of result.conflicts) {
+      chosen[conflict.key] = conflict.localValue; // Auto-keep local values
+    }
+    const existingFields = { ...(op.fields ?? {}) };
+    for (const [key, value] of Object.entries(chosen)) existingFields[key] = value;
+    await db.syncQueue.update(op.id!, {
+      fields: existingFields,
+      state: "queued",
+      attempts: 0,
+      lastError: null,
+      nextAttemptAt: 0,
+    });
     return;
   }
 

@@ -1,28 +1,35 @@
-// Atomic counter used to generate study IDs (RHD-0001) safely under concurrency.
+// MongoDB counter model for server-side monotonic ID generation.
 
-import { model, models, Schema } from "mongoose";
+import { model, models, Schema, type Document } from "mongoose";
 
 const CounterSchema = new Schema(
   {
-    _id: { type: String, required: true },
-    seq: { type: Number, default: 0 },
+    key: { type: String, required: true, unique: true },
+    value: { type: Number, required: true, default: 0 },
   },
   { versionKey: false },
 );
 
-const Counter = models.Counter ?? model("Counter", CounterSchema);
-
-export async function nextSequence(name: string): Promise<number> {
-  const doc = await Counter.findByIdAndUpdate(
-    name,
-    { $inc: { seq: 1 } },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
-  );
-  return doc.seq;
+interface CounterDoc extends Document {
+  key: string;
+  value: number;
 }
 
-export async function formatStudyId(seq: number): Promise<string> {
-  return `RHD-${String(seq).padStart(4, "0")}`;
+const Counter = models.Counter ?? model<CounterDoc>("Counter", CounterSchema, "counters");
+
+/** Atomically increment and return the next value for a counter key. */
+export async function nextSequence(key: string): Promise<number> {
+  const counter = await Counter.findOneAndUpdate(
+    { key },
+    { $inc: { value: 1 } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  ).lean<{ value: number }>();
+  return counter?.value ?? 1;
+}
+
+/** Format a study ID from the counter (e.g., RHD001, RHD002). */
+export function formatStudyId(num: number): string {
+  return `RHD${String(num).padStart(3, "0")}`;
 }
 
 export default Counter;

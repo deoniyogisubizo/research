@@ -70,7 +70,7 @@ export function OptionCheckbox({
               className="peer sr-only"
             />
             <CheckboxIcon checked={active} disabled={disabled} />
-            <span className={`text-[14px] ${active ? "font-medium" : ""}`}>{option.label}</span>
+            <span className={`text-[16px] ${active ? "font-medium" : ""}`}>{option.label}</span>
           </label>
         );
       })}
@@ -91,7 +91,7 @@ export function OptionCheckbox({
           />
           <CheckboxIcon checked={currentValues.includes("__other__")} disabled={disabled} />
           <span className="flex flex-1 items-center gap-2">
-            <span className="text-[14px]">Other:</span>
+            <span className="text-[16px]">Other:</span>
             <input
               type="text"
               aria-label={`${label} - other`}

@@ -77,17 +77,17 @@ export function S9FollowupCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
         <h2
-          className="flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text)]"
+          className="flex items-center gap-1.5 text-[18px] font-semibold text-[var(--text)]"
           aria-live="polite"
         >
           <Icon size={16} className={summary.iconClass} />
           {summary.headline}
           {summary.note && (
-            <span className="text-[12px] font-normal text-muted">· {summary.note}</span>
+            <span className="text-[14px] font-normal text-muted">· {summary.note}</span>
           )}
         </h2>
         {anchor && selectedDate && (
-          <p className="text-[12px] text-muted">
+          <p className="text-[14px] text-muted">
             Day {day} · {formatDay(selectedDate)}
           </p>
         )}
@@ -126,7 +126,7 @@ export function S9FollowupCard({
                 <select
                   value={day}
                   onChange={(event) => onSelectDay(Number(event.target.value))}
-                  className="h-8 rounded border border-border bg-bg px-1.5 font-mono text-[12px] text-[var(--text)]"
+                  className="h-8 rounded border border-border bg-bg px-1.5 font-mono text-[14px] text-[var(--text)]"
                 >
                   {Array.from({ length: maxDay }, (_, index) => index + 1).map((value) => (
                     <option key={value} value={value}>
@@ -149,7 +149,7 @@ export function S9FollowupCard({
                 <button
                   type="button"
                   onClick={() => onSelectDay(currentDay)}
-                  className="h-8 rounded border border-border px-2 text-[12px] text-muted hover:border-accent hover:text-accent"
+                  className="h-8 rounded border border-border px-2 text-[14px] text-muted hover:border-accent hover:text-accent"
                 >
                   Today
                 </button>
@@ -166,7 +166,7 @@ export function S9FollowupCard({
                     ? `Copy Day ${day - 1} into Day ${day}`
                     : `Day ${day - 1} has no saved data`
                 }
-                className="flex h-8 items-center gap-1 rounded border border-accent px-2 text-[12px] font-medium text-accent hover:bg-focus-tint disabled:border-border disabled:text-muted disabled:opacity-50"
+                className="flex h-8 items-center gap-1 rounded border border-accent px-2 text-[14px] font-medium text-accent hover:bg-focus-tint disabled:border-border disabled:text-muted disabled:opacity-50"
               >
                 <Copy size={14} /> Nothing changed
               </button>
@@ -176,7 +176,7 @@ export function S9FollowupCard({
           {confirming && (
             <div
               role="alert"
-              className="mt-2 flex flex-wrap items-center gap-2 rounded border border-error/40 bg-bg px-2 py-1.5 text-[12px]"
+              className="mt-2 flex flex-wrap items-center gap-2 rounded border border-error/40 bg-bg px-2 py-1.5 text-[14px]"
             >
               <TriangleAlert size={14} className="text-error" />
               <span>Overwrite Day {day}?</span>
