@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #f8fafc;
+  --surface: #f1f5f9;
+  --border: #cbd5e1;
+  --text: #1e293b;
+  --text-muted: #64748b;
+  --accent: #0284c7;
+  --focus-tint: #f0f9ff;
+  --success: #10b981;
+  --error: #ef4444;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --border: #334155;
+  --text: #e2e8f0;
+  --text-muted: #94a3b8;
+  --accent: #38bdf8;
+  --focus-tint: rgba(56, 189, 248, 0.1);
+  --success: #10b981;
+  --error: #ef4444;
+  color-scheme: dark;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-plex-sans), system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* Numeric values use IBM Plex Mono so columns of numbers align. */
+input[type="number"],
+input[inputmode="numeric"],
+.num {
+  font-family: var(--font-plex-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+/* Active field: 2px accent border and focus tint, nothing else turns blue. */
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible,
+[role="radiogroup"]:focus-within,
+[role="group"]:focus-within,
+.field-focused {
+  outline: none;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  background: var(--focus-tint);
+}
+
+.option-active {
+  border-color: var(--accent);
+  background: var(--focus-tint);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+::selection {
+  background: var(--focus-tint);
+}
+
+/* Scrollbars stay quiet and clinical. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,62 @@
+import type { SectionDef } from "../types";
+
+export const s3: SectionDef = {
+  id: "s3",
+  num: 3,
+  title: "Comorbidities and Medications",
+  dataKey: "s3_comorbidities",
+  fields: [
+    {
+      key: "comorbidities",
+      q: 30,
+      label: "Comorbidities",
+      kind: "checkbox",
+      other: true,
+      exclusiveOption: "None",
+      options: [
+        { value: "Hypertension", label: "Hypertension" },
+        { value: "Diabetes", label: "Diabetes" },
+        { value: "CKD", label: "CKD" },
+        { value: "Chronic lung disease/COPD/asthma", label: "Chronic lung disease/COPD/asthma" },
+        { value: "Previous or current TB", label: "Previous or current TB" },
+        { value: "HIV", label: "HIV" },
+        { value: "Hepatitis B/C", label: "Hepatitis B/C" },
+        { value: "Sickle cell disease", label: "Sickle cell disease" },
+        { value: "Anaemia", label: "Anaemia (Hb<13.0 g/dL in men and <12.0 g/dL in women)" },
+        { value: "Thyroid disease", label: "Thyroid disease" },
+        { value: "None", label: "None" },
+      ],
+    },
+    {
+      key: "smoking",
+      q: 31,
+      label: "Smoking",
+      kind: "radio",
+      stacked: true,
+      options: [
+        { value: "Never", label: "Never" },
+        { value: "Former", label: "Former" },
+        { value: "Current", label: "Current" },
+      ],
+    },
+    { key: "alcohol", q: 32, label: "Alcohol", kind: "boolean" },
+    {
+      key: "currentMedications",
+      q: 33,
+      label: "Current medications",
+      kind: "checkbox",
+      other: true,
+      options: [
+        { value: "Loop diuretic (Furosemide/Lasix)", label: "Loop diuretic (Furosemidee/lasix)" },
+        { value: "Spironolactone", label: "Spironolactone" },
+        { value: "Beta-blocker", label: "Beta-blocker" },
+        { value: "Digoxin", label: "Digoxin" },
+        { value: "ACEi/ARB", label: "ACEi/ARB" },
+        { value: "Warfarin", label: "Warfarin" },
+        { value: "Aspirin", label: "Aspirin" },
+        { value: "Sildenafil/other pulmonary vasodilator", label: "Sildenafil/other pulmonary vasodilator" },
+        { value: "Benzathine penicillin", label: "Benzathine penicillin" },
+      ],
+    },
+  ],
+};

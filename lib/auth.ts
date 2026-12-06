@@ -1,0 +1,129 @@
+// NextAuth: passcode login. There is no username: the clerk types a digit-only
+// passcode (minimum four digits, no maximum) and the server matches it against
+// the active accounts (admins first, then clerks, then viewers). Passcodes are
+// bcrypt hashes, cost 12. Failed attempts are throttled per IP and the UI
+// blocks itself after 5 wrong tries.
+
+import type { NextAuthOptions } from "next-auth";
+import CredentialsProvider from "next-auth/providers/credentials";
+import User from "@/models/User";
+import { connectDB } from "./db";
+import { writeAudit } from "./audit";
+import { SESSION_MAX_AGE } from "./constants";
+import { isValidPasscode } from "./passcode";
+const MAX_ATTEMPTS = 5;
+const THROTTLE_MS = 15 * 60 * 1000;
+
+interface ThrottleEntry {
+  failures: number;
+  blockedUntil: number;
+}
+
+const throttles = new Map<string, ThrottleEntry>();
+
+export function passcodeThrottleKey(ip: string): string {
+  return ip || "local";
+}
+
+export function checkPasscodeThrottle(ip: string): { blocked: boolean; retryAfterMs: number } {
+  const entry = throttles.get(passcodeThrottleKey(ip));
+  if (!entry) return { blocked: false, retryAfterMs: 0 };
+  if (entry.blockedUntil > Date.now()) {
+    return { blocked: true, retryAfterMs: entry.blockedUntil - Date.now() };
+  }
+  if (entry.blockedUntil && entry.blockedUntil <= Date.now()) {
+    throttles.delete(passcodeThrottleKey(ip));
+  }
+  return { blocked: false, retryAfterMs: 0 };
+}
+
+function recordFailure(ip: string) {
+  const key = passcodeThrottleKey(ip);
+  const entry = throttles.get(key) ?? { failures: 0, blockedUntil: 0 };
+  entry.failures += 1;
+  if (entry.failures >= MAX_ATTEMPTS) {
+    entry.blockedUntil = Date.now() + THROTTLE_MS;
+  }
+  throttles.set(key, entry);
+}
+
+function clearFailures(ip: string) {
+  throttles.delete(passcodeThrottleKey(ip));
+}
+
+export const authOptions: NextAuthOptions = {
+  providers: [
+    CredentialsProvider({
+      name: "Passcode",
+      credentials: {
+        passcode: { label: "Passcode", type: "password" },
+      },
+      async authorize(credentials, request) {
+        const passcode = credentials?.passcode ?? "";
+        if (!isValidPasscode(passcode)) return null;
+
+        const ip =
+          (request?.headers?.["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim() ??
+          (request?.headers?.["x-real-ip"] as string | undefined) ??
+          "local";
+        if (checkPasscodeThrottle(ip).blocked) return null;
+
+        await connectDB();
+        // Active accounts, admins first so the shared passcode unlocks the
+        // administrator session when the passcode belongs to one.
+        const users = await User.find({ active: true }).sort({ role: 1, createdAt: 1 });
+        for (const user of users) {
+          if (user.isLocked()) continue;
+          if (await user.verifyPassword(passcode)) {
+            user.failedLogins = 0;
+            user.lockedUntil = undefined;
+            user.lastLoginAt = new Date();
+            await user.save();
+            clearFailures(ip);
+            await writeAudit({
+              userId: String(user._id),
+              username: user.username,
+              action: "login",
+            });
+            return {
+              id: String(user._id),
+              name: user.fullName,
+              email: null,
+              username: user.username,
+              role: user.role,
+            } as any;
+          }
+        }
+        recordFailure(ip);
+        return null;
+      },
+    }),
+  ],
+  session: { strategy: "jwt", maxAge: SESSION_MAX_AGE },
+  pages: { signIn: "/login" },
+  // NEXTAUTH_URL must be set to the public URL in every environment.
+  secret: process.env.NEXTAUTH_SECRET,
+  callbacks: {
+    async jwt({ token, user, trigger, session }) {
+      if (user) {
+        token.uid = user.id;
+        token.username = (user as any).username;
+        token.role = (user as any).role;
+      }
+      // Profile edits call useSession().update({ name }); keep the JWT name in
+      // sync so session-profile and future rendered sessions use the new name.
+      if (trigger === "update" && session && typeof (session as any).name === "string") {
+        token.name = (session as any).name;
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      if (session.user) {
+        session.user.id = token.uid as string;
+        session.user.username = token.username as string;
+        session.user.role = token.role as "admin" | "clerk" | "viewer";
+      }
+      return session;
+    },
+  },
+};
