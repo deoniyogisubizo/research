@@ -22,6 +22,11 @@ const nextConfig = {
     serverActions: {
       bodySizeLimit: "2mb",
     },
+    optimizePackageImports: ["lucide-react", "exceljs", "zod"],
+  },
+  // Reduce bundle by not including dev-only code
+  compiler: {
+    removeConsole: process.env.NODE_ENV === "production",
   },
 };
 

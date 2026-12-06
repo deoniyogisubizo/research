@@ -1,5 +1,5 @@
-// Cached Mongoose connection. The global cache keeps hot reload and serverless
-// invocations from opening a new connection pool on every request.
+// Cached Mongoose connection with warm pool for serverless. Keeps hot reload
+// and serverless invocations from opening a new connection pool on every request.
 
 import mongoose from "mongoose";
 
@@ -27,15 +27,29 @@ export async function connectDB(): Promise<typeof mongoose> {
   const uri = MONGODB_URI;
   if (!uri) throw new Error("MONGODB_URI is not set (add it to .env.local)");
   if (!cached.promise) {
+    // Pre-warm a small pool; serverless functions reuse the global cache.
     cached.promise = mongoose.connect(uri, {
       dbName: MONGODB_DB,
-      maxPoolSize: 10,
-      serverSelectionTimeoutMS: 8000,
+      maxPoolSize: 5,               // small warm pool per instance
+      minPoolSize: 1,               // keep at least 1 alive
+      serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 10000,
+      maxIdleTimeMS: 30000,
       autoIndex: process.env.NODE_ENV !== "production",
+      // Faster handshake for serverless
+      bufferCommands: false,
     });
   }
   cached.conn = await cached.promise;
   return cached.conn;
+}
+
+// Fire-and-forget warm call so the first real request hits a hot connection.
+// Safe to call multiple times; returns immediately if already connecting.
+export function warmDB(): void {
+  if (!cached.conn && !cached.promise) {
+    connectDB().catch(() => {}); // swallow; real request will retry
+  }
 }
 
 export function getDbName(): string {

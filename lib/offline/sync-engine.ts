@@ -10,6 +10,7 @@ import { randomUUID } from "./uuid";
 import type { SectionId } from "@/config/types";
 
 let flushing = false;
+let flushRequested = false;
 let flushTimer: number | undefined;
 let intervalStarted = false;
 
@@ -196,6 +197,9 @@ async function enqueueSectionUpdate(
     .first();
   if (existing) {
     await db.syncQueue.update(existing.id!, {
+      // Merging new fields is a new logical change. A fresh id makes sure the
+      // server's idempotency check cannot return the result of an older send.
+      operationId: randomUUID(),
       fields: { ...existing.fields, ...fields },
       markComplete: existing.markComplete || markComplete,
     });
@@ -243,15 +247,24 @@ export async function enqueueCreate(input: {
 /** Flushing ------------------------------------------------------------------ */
 
 export function scheduleFlush(delayMs = 800): void {
+  if (typeof window === "undefined") return;
   if (flushTimer) window.clearTimeout(flushTimer);
   flushTimer = window.setTimeout(() => {
+    flushTimer = undefined;
     void flush();
   }, delayMs);
 }
 
 export async function flush(): Promise<void> {
-  if (flushing || !isOnline()) return;
+  // A save can land while a request is already in flight. Remember it and run
+  // another round instead of dropping it until the 30 s interval.
+  if (flushing) {
+    flushRequested = true;
+    return;
+  }
+  if (!isOnline()) return;
   flushing = true;
+  flushRequested = false;
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("rhd-sync-state", { detail: { active: true } }));
   }
@@ -317,6 +330,10 @@ export async function flush(): Promise<void> {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("rhd-sync-state", { detail: { active: false } }));
     }
+    if (flushRequested) {
+      flushRequested = false;
+      scheduleFlush(0);
+    }
   }
 }
 
@@ -331,7 +348,31 @@ async function markFailure(op: SyncOp, message: string): Promise<void> {
 
 async function applyResult(op: SyncOp, result: any): Promise<void> {
   if (result.ok) {
-    await db.syncQueue.delete(op.id!);
+    const current = await db.syncQueue.get(op.id!);
+    // A newer edit may have merged into this operation while the request was
+    // in flight. The server only applied the older snapshot, so keep the op
+    // queued and resend the full section (section updates are idempotent).
+    const changedWhileSending =
+      current !== undefined &&
+      (JSON.stringify(current.fields) !== JSON.stringify(op.fields) ||
+        Boolean(current.markComplete) !== Boolean(op.markComplete));
+    if (changedWhileSending) {
+      const sectionKey = sectionKeyFor(op.sectionId ?? "");
+      const patch: Partial<SyncOp> = {
+        attempts: 0,
+        nextAttemptAt: 0,
+        lastError: null,
+      };
+      if (result.patient) {
+        patch.version = result.patient.version;
+        if (sectionKey) patch.base = result.patient.data?.[sectionKey] ?? {};
+        patch.sectionUpdatedAt =
+          result.patient.sectionUpdatedAt?.[op.sectionId ?? ""] ?? current.sectionUpdatedAt;
+      }
+      await db.syncQueue.update(op.id!, patch);
+      return;
+    }
+    if (current) await db.syncQueue.delete(op.id!);
     await db.drafts.where({ clientId: op.clientId, sectionId: op.sectionId ?? "" }).delete();
     if (result.patient) {
       const local = await db.patients.get(op.clientId);

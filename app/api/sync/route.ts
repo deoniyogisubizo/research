@@ -4,7 +4,7 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { connectDB } from "@/lib/db";
+import { connectDB, warmDB } from "@/lib/db";
 import Patient from "@/models/Patient";
 import SyncLog from "@/models/SyncLog";
 import { getActor, requestMeta } from "@/lib/server/session";
@@ -12,6 +12,8 @@ import { createPatient, softDeletePatient, restorePatient, updateSection } from 
 import { mergeSection, applyConflictChoices, type FieldConflict } from "@/lib/sync";
 import { sectionDataKey } from "@/config/fields";
 import type { SectionId } from "@/config/types";
+
+warmDB();
 
 export const dynamic = "force-dynamic";
 

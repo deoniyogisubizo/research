@@ -21,4 +21,6 @@ export const config = {
     "/api/users/:path*",
     "/api/session-profile",
   ],
+  // Node runtime (default) — mongoose cannot run on Edge.
+  // Runtime: "nodejs",
 };

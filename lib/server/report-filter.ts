@@ -1,8 +1,13 @@
 // Shared filter builder for the reports page and the export route.
+// The date filter operates on the "research done" date (record createdAt),
+// not the surgery date, per requirements.
 
 import Patient from "@/models/Patient";
 
+export type ReportPeriod = "7d" | "15d" | "30d" | "all";
+
 export interface ReportFilters {
+  period?: ReportPeriod;
   from?: string;
   to?: string;
   ph?: string;
@@ -12,12 +17,55 @@ export interface ReportFilters {
   residence?: string;
 }
 
+function periodToDateRange(period: ReportPeriod): { from: Date; to: Date } | null {
+  const now = new Date();
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+  let start: Date;
+  switch (period) {
+    case "7d":
+      start = new Date(end.getTime() - 7 * 24 * 60 * 60 * 1000);
+      start.setHours(0, 0, 0, 0);
+      return { from: start, to: end };
+    case "15d":
+      start = new Date(end.getTime() - 15 * 24 * 60 * 60 * 1000);
+      start.setHours(0, 0, 0, 0);
+      return { from: start, to: end };
+    case "30d":
+      start = new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
+      start.setHours(0, 0, 0, 0);
+      return { from: start, to: end };
+    case "all":
+      return null;
+    default:
+      return null;
+  }
+}
+
+function parseDateOrNull(dateStr: string | undefined): Date | null {
+  if (!dateStr) return null;
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return null;
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
 export function buildPatientQuery(filters: ReportFilters): Record<string, any> {
   const query: Record<string, any> = { deletedAt: null };
-  if (filters.from || filters.to) {
-    query["data.s6_intraop.surgeryDate"] = {};
-    if (filters.from) query["data.s6_intraop.surgeryDate"].$gte = new Date(filters.from);
-    if (filters.to) query["data.s6_intraop.surgeryDate"].$lte = new Date(`${filters.to}T23:59:59`);
+  const range = filters.period ? periodToDateRange(filters.period) : null;
+  if (range) {
+    query.createdAt = { $gte: range.from, $lte: range.to };
+  } else if (filters.from || filters.to) {
+    const from = parseDateOrNull(filters.from);
+    const to = parseDateOrNull(filters.to);
+    if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = from;
+      if (to) {
+        const endOfDay = new Date(to);
+        endOfDay.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = endOfDay;
+      }
+    }
   }
   if (filters.ph && filters.ph !== "all") query["data.s5_echo.phSeverity"] = filters.ph;
   if (filters.sex && filters.sex !== "all") query["data.identification.sex"] = filters.sex;
@@ -32,9 +80,14 @@ export function buildPatientQuery(filters: ReportFilters): Record<string, any> {
 }
 
 export function describeFilters(filters: ReportFilters): Record<string, string> {
-  return {
-    "surgery from": filters.from || "any",
-    "surgery to": filters.to || "any",
+  const periodLabels: Record<ReportPeriod, string> = {
+    "7d": "Last 7 days",
+    "15d": "Last 15 days",
+    "30d": "Last 30 days",
+    all: "All time",
+  };
+  const result: Record<string, string> = {
+    period: filters.period ? periodLabels[filters.period] : "All time",
     "PH severity": filters.ph && filters.ph !== "all" ? filters.ph : "all",
     sex: filters.sex && filters.sex !== "all" ? filters.sex : "all",
     "discharge status":
@@ -42,6 +95,11 @@ export function describeFilters(filters: ReportFilters): Record<string, string> 
     residence: filters.residence && filters.residence !== "all" ? filters.residence : "all",
     completion: filters.completion === "complete" ? "complete only" : "all",
   };
+  if (filters.from && filters.to) {
+    result["custom from"] = filters.from;
+    result["custom to"] = filters.to;
+  }
+  return result;
 }
 
 export async function countByFilters(filters: ReportFilters) {
@@ -55,5 +113,5 @@ export async function countByFilters(filters: ReportFilters) {
 
 export async function findForReport(filters: ReportFilters) {
   const query = buildPatientQuery(filters);
-  return Patient.find(query).sort({ "data.s6_intraop.surgeryDate": -1, updatedAt: -1 });
+  return Patient.find(query).sort({ createdAt: -1, updatedAt: -1 });
 }

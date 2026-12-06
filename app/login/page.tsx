@@ -104,8 +104,14 @@ function LoginForm() {
   };
 
   const onChange = (value: string) => {
-    setPasscode(toPasscodeDigits(value));
+    const digits = toPasscodeDigits(value);
+    setPasscode(digits);
     setError("");
+    // Auto-unlock: as soon as the inserted digits form a valid passcode, submit
+    // without waiting for the Unlock button.
+    if (digits && isValidPasscode(digits) && !busy && !lockedUntil) {
+      void attempt(digits);
+    }
   };
 
   const remaining = lockedUntil ? Math.ceil((lockedUntil - Date.now()) / 60000) : 0;
@@ -147,7 +153,7 @@ function LoginForm() {
             minLength={MIN_PASSCODE_LENGTH}
             required
             aria-describedby="passcode-hint"
-            className={`w-full rounded-none border bg-white px-4 py-3 text-center font-mono text-[20px] tracking-[0.55em] text-[#1E293B] placeholder:tracking-[0.55em] placeholder:text-[#CBD5E1] focus:outline-none ${
+            className={`w-full rounded-[5px] border bg-white px-4 py-3 text-center font-mono text-[20px] tracking-[0.55em] text-[#1E293B] placeholder:tracking-[0.55em] placeholder:text-[#CBD5E1] focus:outline-none ${
               error ? "border-[#EF4444]" : "border-[#CBD5E1] focus:border-[#0284C7]"
             }`}
           />

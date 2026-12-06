@@ -1,13 +1,13 @@
-// Excel / CSV export. The workbook is generated server-side and streamed, so
-// large exports do not time out. Every export is recorded in `exports` and
-// `auditlogs`.
+// Excel / CSV export. Two modes:
+// - "full": the complete 156-question workbook (legacy default)
+// - "report": the filtered table view with key columns for the reports page
 
 import { NextResponse } from "next/server";
 import { Readable } from "node:stream";
 import { getActor, hasRole, requestMeta } from "@/lib/server/session";
 import { findForReport, describeFilters, type ReportFilters } from "@/lib/server/report-filter";
 import { toPatientView } from "@/lib/server/patients";
-import { workbookToStream, toCsv, type ExportMeta } from "@/lib/export";
+import { workbookToStream, toCsv, type ExportMeta, workbookToStreamReport, toCsvReport } from "@/lib/export";
 import Export from "@/models/Export";
 import { writeAudit } from "@/lib/audit";
 import { countCompleteSections } from "@/lib/sections";
@@ -28,9 +28,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Viewers may only export the de-identified workbook" }, { status: 403 });
   }
   const format = params.get("format") === "csv" ? "csv" : "xlsx";
+  const mode = params.get("mode") === "report" ? "report" : "full";
+
   const filters: ReportFilters = {
-    from: params.get("from") ?? undefined,
-    to: params.get("to") ?? undefined,
+    period: (params.get("period") as ReportFilters["period"]) ?? undefined,
     ph: params.get("ph") ?? undefined,
     sex: params.get("sex") ?? undefined,
     dischargeStatus: params.get("dischargeStatus") ?? undefined,
@@ -43,6 +44,13 @@ export async function GET(request: Request) {
   const views = deidentified
     ? patients.map((patient) => ({ ...patient, names: null, phone: null, mrn: null }))
     : patients;
+
+  const periodLabels: Record<Exclude<ReportFilters["period"], undefined>, string> = {
+    "7d": "Last 7 days",
+    "15d": "Last 15 days",
+    "30d": "Last 30 days",
+    all: "All time",
+  };
   const meta: ExportMeta = {
     title: "Preoperative Pulmonary Hypertension and Early Outcomes After RHD Surgery in Rwanda",
     exportedBy: actor.username,
@@ -57,7 +65,7 @@ export async function GET(request: Request) {
   await Export.create({
     userId: actor.userId,
     username: actor.username,
-    filters: describeFilters(filters),
+    filters: { ...describeFilters(filters), mode },
     deidentified,
     recordCount: patients.length,
     format,
@@ -68,28 +76,32 @@ export async function GET(request: Request) {
     action: "export",
     mrn: undefined,
     changes: [
-      { path: "export", from: null, to: `${format}${deidentified ? " (de-identified)" : ""}, ${patients.length} records, ${totalQuestions()} questions` },
+      { path: "export", from: null, to: `${format}${deidentified ? " (de-identified)" : ""}, ${mode}, ${patients.length} records` },
     ],
     ...requestMeta(request),
   });
 
   const stamp = meta.exportedAt.toISOString().slice(0, 10);
+  const filenameBase = mode === "report" ? `rhd-report-${stamp}` : `rhd-data-${stamp}`;
+
   if (format === "csv") {
-    const csv = toCsv(views, meta);
+    const csv = mode === "report" ? toCsvReport(views, meta, filters) : toCsv(views, meta);
     return new NextResponse(csv, {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="rhd-data-${stamp}.csv"`,
+        "Content-Disposition": `attachment; filename="${filenameBase}.csv"`,
       },
     });
   }
 
-  const stream = await workbookToStream(views, meta);
+  const stream = mode === "report"
+    ? await workbookToStreamReport(views, meta, filters)
+    : await workbookToStream(views, meta);
   const webStream = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
   return new NextResponse(webStream, {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="rhd-data-${stamp}.xlsx"`,
+      "Content-Disposition": `attachment; filename="${filenameBase}.xlsx"`,
     },
   });
 }

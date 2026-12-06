@@ -3,7 +3,7 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { connectDB } from "@/lib/db";
+import { connectDB, warmDB } from "@/lib/db";
 import FormSettings from "@/models/FormSettings";
 import { getActor, hasRole } from "@/lib/server/session";
 import { loadFormQuestions } from "@/lib/server/form-settings";

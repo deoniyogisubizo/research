@@ -2,10 +2,13 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { connectDB } from "@/lib/db";
+import { connectDB, warmDB } from "@/lib/db";
 import Patient from "@/models/Patient";
 import { getActor, requestMeta } from "@/lib/server/session";
 import { createPatient, listRecentPatients, toPatientView } from "@/lib/server/patients";
+
+// Pre-warm the DB connection pool on module load so the first request is fast.
+warmDB();
 
 export const dynamic = "force-dynamic";
 

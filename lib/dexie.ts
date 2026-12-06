@@ -86,6 +86,20 @@ class RhdDatabase extends Dexie {
       syncQueue: "++id, operationId, type, state, createdAt",
       meta: "key",
     });
+    // Older installs were missing keys used by the save path, so every draft
+    // lookup threw. These versions add them and keep existing local data.
+    this.version(2).stores({
+      patients: "clientId, mrn, status, updatedAt",
+      drafts: "++id, clientId, sectionId, fieldKey, [clientId+sectionId+fieldKey]",
+      syncQueue: "++id, operationId, type, state, createdAt",
+      meta: "key",
+    });
+    this.version(3).stores({
+      patients: "clientId, mrn, status, updatedAt",
+      drafts: "++id, clientId, sectionId, fieldKey, [clientId+sectionId+fieldKey]",
+      syncQueue: "++id, operationId, type, state, createdAt, clientId",
+      meta: "key",
+    });
   }
 }
 

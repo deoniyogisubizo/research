@@ -40,14 +40,17 @@ import {
 } from "@/lib/s9-followup";
 import type { PatientView } from "@/lib/server/patients";
 import { SectionRail } from "./SectionRail";
-import { S9FollowupCard } from "./S9FollowupCard";
 import { FieldRenderer } from "./FieldRenderer";
 import { CustomQuestionsForm, CustomQuestionField } from "./CustomQuestionsForm";
-import { AddSectionQuestionDialog } from "./AddSectionQuestionDialog";
-import { ConflictDialog } from "./ConflictDialog";
 import { db } from "@/lib/dexie";
 import { listConflicts, resolveConflict, saveSectionFields, upsertLocalPatient, startSyncEngine } from "@/lib/offline/sync-engine";
 import type { ConflictInfo } from "@/lib/dexie";
+import dynamic from "next/dynamic";
+
+// Heavy components lazy-loaded on demand (they export default)
+const S9FollowupCard = dynamic(() => import("./S9FollowupCard").then((mod) => mod.S9FollowupCard), { ssr: false });
+const AddSectionQuestionDialog = dynamic(() => import("./AddSectionQuestionDialog").then((mod) => mod.AddSectionQuestionDialog), { ssr: false });
+const ConflictDialog = dynamic(() => import("./ConflictDialog").then((mod) => mod.ConflictDialog), { ssr: false });
 
 const ORDER: SectionId[] = [
   "identification",
@@ -532,19 +535,14 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
 // so nothing reaches the browser edge; the form column is centered inside it.
     <div className="mx-auto w-full max-w-6xl px-4 py-4">
       {/* Fixed top bar for the record form (replaces the app navbar here):
-          move-back chevron on the left, add-question on the right. */}
+          back to landing page on the left, add-question on the right. */}
       <div className="sticky top-0 z-40 -mx-4 mb-2 flex items-center justify-between gap-2 border-b border-border bg-bg/95 px-4 py-2 backdrop-blur">
         <button
           type="button"
-          onClick={() => {
-            const index = order.indexOf(sectionId);
-            const previous = index > 0 ? order[index - 1] : undefined;
-            if (previous) router.push(`/patients/${patient.clientId}/${previous}`);
-            else router.push("/");
-          }}
+          onClick={() => router.push("/")}
           className="flex min-h-[44px] items-center gap-1 rounded border border-border px-3 text-muted hover:border-accent hover:text-accent"
         >
-          <ChevronLeft size={18} /> Back
+          <ChevronLeft size={18} /> Back to Home
         </button>
         {sectionId !== "custom" && (
           <button

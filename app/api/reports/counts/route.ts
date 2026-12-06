@@ -14,8 +14,7 @@ export async function GET(request: Request) {
   }
   const params = new URL(request.url).searchParams;
   const filters: ReportFilters = {
-    from: params.get("from") ?? undefined,
-    to: params.get("to") ?? undefined,
+    period: (params.get("period") as ReportFilters["period"]) ?? undefined,
     ph: params.get("ph") ?? undefined,
     sex: params.get("sex") ?? undefined,
     dischargeStatus: params.get("dischargeStatus") ?? undefined,

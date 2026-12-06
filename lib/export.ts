@@ -25,6 +25,8 @@ export interface ColumnDef {
   numberFormat: "0" | "0.0" | "0.00";
 }
 
+import { ReportFilters } from "@/lib/server/report-filter";
+
 export interface ExportMeta {
   title: string;
   exportedBy: string;
@@ -656,4 +658,261 @@ function writeDailyFollowupSheet(
     from: { row: 1, column: 1 },
     to: { row: 1, column: 3 + dailyColumns.length },
   };
+}
+
+/**
+ * Report-style export: a focused table with key columns for the reports page.
+ * Columns: Patient name (or study ID), Date of surgery, Urgency, Discharge status (Alive/Deceased),
+ * PH severity, Sex, Residence, plus the filter metadata in a summary sheet.
+ */
+interface ReportColumn {
+  key: string;
+  label: string;
+  width: number;
+  getValue: (patient: PatientView) => any;
+}
+
+const REPORT_COLUMNS: ReportColumn[] = [
+  {
+    key: "patientName",
+    label: "Patient Name",
+    width: 28,
+    getValue: (p) => p.names ?? (p.studyId ?? "—"),
+  },
+  {
+    key: "surgeryDate",
+    label: "Date of Surgery",
+    width: 18,
+    getValue: (p) => p.data?.s6_intraop?.surgeryDate ? formatDay(new Date(p.data.s6_intraop.surgeryDate)) : "—",
+  },
+  {
+    key: "urgency",
+    label: "Urgency",
+    width: 14,
+    getValue: (p) => p.data?.s4_preop?.urgency ?? "—",
+  },
+  {
+    key: "dischargeStatus",
+    label: "Status",
+    width: 14,
+    getValue: (p) => p.data?.s8_discharge?.dischargeStatus ?? "—",
+  },
+  {
+    key: "phSeverity",
+    label: "PH Severity",
+    width: 14,
+    getValue: (p) => p.data?.s5_echo?.phSeverity ?? "—",
+  },
+  {
+    key: "sex",
+    label: "Sex",
+    width: 10,
+    getValue: (p) => p.data?.identification?.sex ?? "—",
+  },
+  {
+    key: "residence",
+    label: "Residence",
+    width: 14,
+    getValue: (p) => p.data?.s1_sociodemographic?.residence ?? "—",
+  },
+  {
+    key: "completion",
+    label: "Completion",
+    width: 12,
+    getValue: (p) => (p.status === "complete" ? "Complete" : "Incomplete"),
+  },
+  // --- Additional clinical fields ---
+  {
+    key: "nyhaPreop",
+    label: "NYHA (preop)",
+    width: 12,
+    getValue: (p) => p.data?.s2_rhdHistory?.nyhaPreop ?? "—",
+  },
+  {
+    key: "lvefPreop",
+    label: "LVEF % (preop)",
+    width: 14,
+    getValue: (p) => p.data?.s5_echo?.lvefSimplex ?? p.data?.s5_echo?.lvefCategory ?? "—",
+  },
+  {
+    key: "paspPreop",
+    label: "PASP (preop)",
+    width: 14,
+    getValue: (p) => p.data?.s5_echo?.pasp ?? "—",
+  },
+  {
+    key: "tapsePreop",
+    label: "TAPSE (preop)",
+    width: 14,
+    getValue: (p) => p.data?.s5_echo?.tapse ?? "—",
+  },
+  {
+    key: "cpbTime",
+    label: "CPB (min)",
+    width: 12,
+    getValue: (p) => p.data?.s6_intraop?.cpbMinutes ?? "—",
+  },
+  {
+    key: "crossClampTime",
+    label: "Cross-clamp (min)",
+    width: 14,
+    getValue: (p) => p.data?.s6_intraop?.crossClampMinutes ?? "—",
+  },
+  {
+    key: "procedures",
+    label: "Procedure(s)",
+    width: 24,
+    getValue: (p) => Array.isArray(p.data?.s6_intraop?.procedures) ? p.data.s6_intraop.procedures.join(", ") : (p.data?.s6_intraop?.procedures ?? "—"),
+  },
+  {
+    key: "icuLos",
+    label: "ICU LOS (days)",
+    width: 14,
+    getValue: (p) => p.data?.s7_postop?.icuLosDays ?? "—",
+  },
+  {
+    key: "hospitalLos",
+    label: "Hospital LOS (days)",
+    width: 16,
+    getValue: (p) => p.data?.s8_discharge?.hospitalLosDays ?? "—",
+  },
+  {
+    key: "nyhaDischarge",
+    label: "NYHA (discharge)",
+    width: 14,
+    getValue: (p) => p.data?.s8_discharge?.dischargeNyha ?? "—",
+  },
+  {
+    key: "vitalStatus30d",
+    label: "30-day Status",
+    width: 14,
+    getValue: (p) => p.data?.s9_followup?.vitalStatus30d ?? "—",
+  },
+  {
+    key: "readmission30d",
+    label: "30-day Readmit",
+    width: 14,
+    getValue: (p) => p.data?.s9_followup?.readmission30d ? "Yes" : "No",
+  },
+];
+
+export function toCsvReport(patients: PatientView[], meta: ExportMeta, filters: ReportFilters): string {
+  const lines: string[] = [];
+  lines.push(`Report: ${meta.title}`);
+  lines.push(`Exported: ${meta.exportedAt.toISOString()} by ${meta.exportedBy}${meta.deidentified ? " (de-identified)" : ""}`);
+  lines.push(`Period: ${meta.filters.period || "All time"}`);
+  lines.push(`Filters: ${Object.entries(meta.filters).map(([k, v]) => `${k}=${v}`).join(", ") || "none"}`);
+  lines.push(`Records: ${meta.recordCount} (complete ${meta.completeCount}, incomplete ${meta.incompleteCount})`);
+  lines.push("");
+
+  const headers = REPORT_COLUMNS.map((c) => c.label);
+  lines.push(headers.join(","));
+
+  for (const patient of patients) {
+    const values = REPORT_COLUMNS.map((col) => {
+      const raw = col.getValue(patient);
+      if (raw === null || raw === undefined) return "";
+      return `"${String(raw).replace(/"/g, '""')}"`;
+    });
+    lines.push(values.join(","));
+  }
+  return lines.join("\n");
+}
+
+export async function workbookToStreamReport(
+  patients: PatientView[],
+  meta: ExportMeta,
+  filters: ReportFilters,
+): Promise<Readable> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "RHD Surgery Data Entry";
+  workbook.created = meta.exportedAt;
+
+  const report = workbook.addWorksheet("Report");
+  const summary = workbook.addWorksheet("Summary");
+
+  // Report sheet
+  // Headers
+  REPORT_COLUMNS.forEach((col, index) => {
+    const cell = report.getCell(1, index + 1);
+    cell.value = col.label;
+    cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FFE2E8F0" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
+    cell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    report.getColumn(index + 1).width = col.width;
+  });
+
+  // Data rows
+  patients.forEach((patient, rowIndex) => {
+    const row = rowIndex + 2;
+    REPORT_COLUMNS.forEach((col, colIndex) => {
+      const cell = report.getCell(row, colIndex + 1);
+      const value = col.getValue(patient);
+      if (value !== null && value !== undefined && value !== "") {
+        cell.value = value;
+      }
+      cell.font = { name: "Calibri", size: 10 };
+      cell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+      if (row % 2 === 0) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+      cell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+    });
+  });
+
+  // Auto-filter
+  report.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: REPORT_COLUMNS.length },
+  };
+
+  // Summary sheet with filter metadata
+  const summaryHeaders = ["Field", "Value"];
+  summaryHeaders.forEach((header, index) => {
+    const cell = summary.getCell(1, index + 1);
+    cell.value = header;
+    cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FFE2E8F0" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
+    cell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+  });
+
+  const summaryData = [
+    ["Report title", meta.title],
+    ["Exported", meta.exportedAt.toISOString()],
+    ["Exported by", meta.exportedBy],
+    ["De-identified", meta.deidentified ? "Yes" : "No"],
+    ["Period", meta.filters.period || "All time"],
+    ["PH severity", meta.filters["PH severity"] || "all"],
+    ["Sex", meta.filters.sex || "all"],
+    ["Discharge status", meta.filters["discharge status"] || "all"],
+    ["Residence", meta.filters.residence || "all"],
+    ["Completion", meta.filters.completion || "all"],
+    ["", ""],
+    ["Record count", meta.recordCount],
+    ["Complete", meta.completeCount],
+    ["Incomplete", meta.incompleteCount],
+  ];
+
+  summaryData.forEach(([field, value], index) => {
+    const row = index + 2;
+    const fieldCell = summary.getCell(row, 1);
+    fieldCell.value = field;
+    fieldCell.font = { name: "Calibri", size: 10, bold: true };
+    fieldCell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+    const valueCell = summary.getCell(row, 2);
+    valueCell.value = value;
+    valueCell.font = { name: "Calibri", size: 10 };
+    valueCell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+  });
+
+  summary.getColumn(1).width = 30;
+  summary.getColumn(2).width = 40;
+
+  // Freeze header row on report sheet
+  report.views = [{ state: "frozen", ySplit: 1 }];
+
+  const stream = new PassThrough();
+  workbook.xlsx.write(stream as any).catch(() => {
+    stream.destroy(new Error("Workbook write failed"));
+  });
+  return stream;
 }

@@ -3,12 +3,14 @@
 import { NextResponse } from "next/server";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { connectDB } from "@/lib/db";
+import { connectDB, warmDB } from "@/lib/db";
 import Patient from "@/models/Patient";
 import { getActor, hasRole, requestMeta } from "@/lib/server/session";
 import { softDeletePatient, toPatientView, updateSection } from "@/lib/server/patients";
 import { SECTIONS } from "@/config/fields";
 import type { SectionId } from "@/config/types";
+
+warmDB();
 
 export const dynamic = "force-dynamic";
 

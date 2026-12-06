@@ -2,7 +2,7 @@
 
 import { NextResponse } from "next/server";
 import { getActor, requestMeta } from "@/lib/server/session";
-import { connectDB } from "@/lib/db";
+import { connectDB, warmDB } from "@/lib/db";
 import Patient from "@/models/Patient";
 import { computeSectionStatuses, missingRequiredFields } from "@/lib/sections";
 import { writeAudit } from "@/lib/audit";
@@ -14,6 +14,8 @@ import {
   questionsForSection,
   validateCustomAnswers,
 } from "@/lib/custom-questions";
+
+warmDB();
 
 export const dynamic = "force-dynamic";
 

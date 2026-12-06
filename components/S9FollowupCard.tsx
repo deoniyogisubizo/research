@@ -1,8 +1,8 @@
 "use client";
 
-// Visible timeline card at the top of the 30-day follow-up section. It shows
-// where the patient is today (day 1-30, the extra 5 phone days, or closed),
-// lets the clerk open any past day, and copies yesterday's data forward.
+// Compact timeline card for the 30-day follow-up section. It shows the current
+// day, a thin progress bar, and the controls to open a past day or copy the
+// previous day when nothing changed.
 
 import { useEffect, useState } from "react";
 import {
@@ -62,8 +62,8 @@ export function S9FollowupCard({
   const progressPercent = (progress / FOLLOWUP_WINDOW_DAYS) * 100;
   const inPhoneWindow = phase === "phone" || phase === "closed";
 
-  const content = cardContent(phase, anchor, currentDay, dueDate, closeDate);
-  const Icon = content.icon;
+  const summary = cardSummary(phase, currentDay, anchor?.date ?? null, closeDate);
+  const Icon = summary.icon;
 
   const handleCopy = () => {
     if (hasCurrentData) setConfirming(true);
@@ -72,66 +72,44 @@ export function S9FollowupCard({
 
   return (
     <section
-      className={`mb-4 rounded-card border bg-surface p-4 shadow-sm ${
-        content.borderClass
-      }`}
+      className={`mb-3 rounded-card border bg-surface px-3 py-2.5 shadow-sm ${summary.borderClass}`}
       aria-label="30-day follow-up timeline"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[12px] uppercase tracking-wide text-muted">Follow-up timeline</p>
-          <h2
-            className="mt-0.5 flex items-center gap-2 text-[20px] font-semibold text-[var(--text)]"
-            aria-live="polite"
-          >
-            <Icon size={20} className={content.iconClass} />
-            {content.headline}
-          </h2>
-          <p className="mt-1 text-[14px] text-[var(--text-muted)]">{content.subline}</p>
-          {anchor && (
-            <p className="mt-1 text-[12px] text-[var(--text-muted)]">
-              Counted from{" "}
-              {anchor.source === "surgery"
-                ? "the date of surgery"
-                : "the patient added date (surgery date is not filled yet)"}
-              : {formatDay(anchor.date)}.
-            </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+        <h2
+          className="flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text)]"
+          aria-live="polite"
+        >
+          <Icon size={16} className={summary.iconClass} />
+          {summary.headline}
+          {summary.note && (
+            <span className="text-[12px] font-normal text-muted">· {summary.note}</span>
           )}
-        </div>
+        </h2>
         {anchor && selectedDate && (
-          <div className="rounded border border-border bg-bg px-3 py-2 text-right">
-            <p className="text-[11px] uppercase tracking-wide text-muted">Editing</p>
-            <p className="font-mono text-[15px] font-semibold">Day {day}</p>
-            <p className="text-[12px] text-muted">{formatDay(selectedDate)}</p>
-          </div>
+          <p className="text-[12px] text-muted">
+            Day {day} · {formatDay(selectedDate)}
+          </p>
         )}
       </div>
 
       {anchor && (
         <>
-          <div className="relative mt-4 h-2 overflow-hidden rounded bg-[var(--border)]">
+          <div className="relative mt-2 h-1.5 overflow-hidden rounded bg-[var(--border)]">
             <div
-              className={`h-2 rounded transition-[width] ${inPhoneWindow ? "bg-success" : "bg-accent"}`}
+              className={`h-1.5 rounded transition-[width] ${
+                inPhoneWindow ? "bg-success" : "bg-accent"
+              }`}
               style={{ width: `${progressPercent}%` }}
             />
             <span
-              className="absolute -top-0.5 h-3 w-px bg-[var(--text)]/40"
+              className="absolute -top-0.5 h-2.5 w-px bg-[var(--text)]/40"
               style={{ left: `${(FOLLOWUP_TOTAL_DAYS / FOLLOWUP_WINDOW_DAYS) * 100}%` }}
               aria-hidden="true"
             />
           </div>
-          <div className="relative mt-1 h-4 text-[11px] text-muted">
-            <span className="absolute left-0">Day 1</span>
-            <span
-              className="absolute -translate-x-1/2"
-              style={{ left: `${(FOLLOWUP_TOTAL_DAYS / FOLLOWUP_WINDOW_DAYS) * 100}%` }}
-            >
-              Day 30
-            </span>
-            <span className="absolute right-0">Day 35</span>
-          </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -139,20 +117,20 @@ export function S9FollowupCard({
                 title="Previous day"
                 disabled={day <= 1}
                 onClick={() => onSelectDay(day - 1)}
-                className="flex h-9 w-9 items-center justify-center rounded border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-40"
               >
-                <ChevronLeft size={16} />
+                <ChevronLeft size={15} />
               </button>
-              <label className="flex items-center gap-2 text-[13px] text-muted">
+              <label>
                 <span className="sr-only">Open follow-up day</span>
                 <select
                   value={day}
                   onChange={(event) => onSelectDay(Number(event.target.value))}
-                  className="min-h-[36px] rounded border border-border bg-bg px-2 font-mono text-[13px] text-[var(--text)]"
+                  className="h-8 rounded border border-border bg-bg px-1.5 font-mono text-[12px] text-[var(--text)]"
                 >
                   {Array.from({ length: maxDay }, (_, index) => index + 1).map((value) => (
                     <option key={value} value={value}>
-                      Day {value} · {formatDay(followupDayDate(anchor, value))}
+                      Day {value}
                     </option>
                   ))}
                 </select>
@@ -163,30 +141,20 @@ export function S9FollowupCard({
                 title="Next day"
                 disabled={day >= maxDay}
                 onClick={() => onSelectDay(day + 1)}
-                className="flex h-9 w-9 items-center justify-center rounded border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-40"
               >
-                <ChevronRight size={16} />
+                <ChevronRight size={15} />
               </button>
+              {currentDay !== null && currentDay >= 1 && currentDay <= maxDay && day !== currentDay && (
+                <button
+                  type="button"
+                  onClick={() => onSelectDay(currentDay)}
+                  className="h-8 rounded border border-border px-2 text-[12px] text-muted hover:border-accent hover:text-accent"
+                >
+                  Today
+                </button>
+              )}
             </div>
-
-            {currentDay !== null && currentDay >= 1 && currentDay <= maxDay && day !== currentDay && (
-              <button
-                type="button"
-                onClick={() => onSelectDay(currentDay)}
-                className="min-h-[36px] rounded border border-border px-2 text-[13px] text-muted hover:border-accent hover:text-accent"
-              >
-                Today (Day {currentDay})
-              </button>
-            )}
-            {currentDay !== null && currentDay > FOLLOWUP_WINDOW_DAYS && day !== maxDay && (
-              <button
-                type="button"
-                onClick={() => onSelectDay(maxDay)}
-                className="min-h-[36px] rounded border border-border px-2 text-[13px] text-muted hover:border-accent hover:text-accent"
-              >
-                Latest day (Day {maxDay})
-              </button>
-            )}
 
             {day > 1 && (
               <button
@@ -195,12 +163,12 @@ export function S9FollowupCard({
                 disabled={!canCopyPrevious}
                 title={
                   canCopyPrevious
-                    ? `Copy every value from Day ${day - 1} into Day ${day}`
-                    : `Day ${day - 1} has no saved data to copy`
+                    ? `Copy Day ${day - 1} into Day ${day}`
+                    : `Day ${day - 1} has no saved data`
                 }
-                className="ml-auto flex min-h-[36px] items-center gap-1.5 rounded border border-accent px-3 text-[13px] font-medium text-accent hover:bg-focus-tint disabled:border-border disabled:text-muted disabled:opacity-50"
+                className="flex h-8 items-center gap-1 rounded border border-accent px-2 text-[12px] font-medium text-accent hover:bg-focus-tint disabled:border-border disabled:text-muted disabled:opacity-50"
               >
-                <Copy size={15} /> Nothing changed — copy Day {day - 1}
+                <Copy size={14} /> Nothing changed
               </button>
             )}
           </div>
@@ -208,26 +176,24 @@ export function S9FollowupCard({
           {confirming && (
             <div
               role="alert"
-              className="mt-2 flex flex-wrap items-center gap-2 rounded border border-error/40 bg-bg p-2 text-[13px]"
+              className="mt-2 flex flex-wrap items-center gap-2 rounded border border-error/40 bg-bg px-2 py-1.5 text-[12px]"
             >
-              <TriangleAlert size={15} className="text-error" />
-              <span>
-                Day {day} already has data. Copy Day {day - 1} over it?
-              </span>
+              <TriangleAlert size={14} className="text-error" />
+              <span>Overwrite Day {day}?</span>
               <button
                 type="button"
                 onClick={() => {
                   setConfirming(false);
                   onCopyPrevious();
                 }}
-                className="min-h-[32px] rounded border border-error px-2 text-error hover:bg-error/10"
+                className="h-7 rounded border border-error px-2 text-error hover:bg-error/10"
               >
-                Copy anyway
+                Copy
               </button>
               <button
                 type="button"
                 onClick={() => setConfirming(false)}
-                className="min-h-[32px] rounded border border-border px-2 text-muted hover:border-accent"
+                className="h-7 rounded border border-border px-2 text-muted hover:border-accent"
               >
                 Cancel
               </button>
@@ -239,26 +205,24 @@ export function S9FollowupCard({
   );
 }
 
-interface CardContent {
+interface CardSummary {
   headline: string;
-  subline: string;
+  note: string;
   icon: typeof CalendarDays;
   iconClass: string;
   borderClass: string;
 }
 
-function cardContent(
+function cardSummary(
   phase: FollowupPhase,
-  anchor: FollowupAnchor | null,
   currentDay: number | null,
-  dueDate: Date | null,
+  anchorDate: Date | null,
   closeDate: Date | null,
-): CardContent {
-  if (!anchor || currentDay === null) {
+): CardSummary {
+  if (currentDay === null) {
     return {
-      headline: "Follow-up date not set",
-      subline:
-        "Add the date of surgery in Section 6 to start the day count. Until then, this form still saves the 30-day values.",
+      headline: "Follow-up date missing",
+      note: "add surgery date",
       icon: TriangleAlert,
       iconClass: "text-error",
       borderClass: "border-error/50",
@@ -267,8 +231,8 @@ function cardContent(
 
   if (phase === "before") {
     return {
-      headline: `Follow-up starts ${formatDay(anchor.date)}`,
-      subline: `Day 1 is ${formatDay(anchor.date)}. The first form will open on that day.`,
+      headline: "Not started",
+      note: `starts ${formatDay(anchorDate)}`,
       icon: CalendarDays,
       iconClass: "text-muted",
       borderClass: "border-border",
@@ -276,12 +240,10 @@ function cardContent(
   }
 
   if (phase === "countdown") {
-    const remaining = FOLLOWUP_TOTAL_DAYS - currentDay!;
+    const remaining = FOLLOWUP_TOTAL_DAYS - currentDay;
     return {
       headline: `Day ${currentDay} of ${FOLLOWUP_TOTAL_DAYS}`,
-      subline: `30-day follow-up due ${formatDay(dueDate!)} — ${remaining} day${
-        remaining === 1 ? "" : "s"
-      } to go. Phone window runs to ${formatDay(closeDate!)}.`,
+      note: `${remaining} day${remaining === 1 ? "" : "s"} left`,
       icon: CalendarDays,
       iconClass: "text-accent",
       borderClass: "border-accent/60",
@@ -290,10 +252,8 @@ function cardContent(
 
   if (phase === "due") {
     return {
-      headline: `Day ${FOLLOWUP_TOTAL_DAYS} of ${FOLLOWUP_TOTAL_DAYS} — due today`,
-      subline: `Today is the 30-day follow-up. The extra phone-call window closes ${formatDay(
-        closeDate!,
-      )}.`,
+      headline: `Day ${FOLLOWUP_TOTAL_DAYS} of ${FOLLOWUP_TOTAL_DAYS}`,
+      note: "due today",
       icon: PhoneCall,
       iconClass: "text-accent",
       borderClass: "border-accent",
@@ -301,10 +261,9 @@ function cardContent(
   }
 
   if (phase === "phone") {
-    const extra = currentDay! - FOLLOWUP_TOTAL_DAYS;
     return {
-      headline: `Phone follow-up · extra day ${extra} of ${FOLLOWUP_WINDOW_DAYS - FOLLOWUP_TOTAL_DAYS}`,
-      subline: `The 5-day phone window closes ${formatDay(closeDate!)}. Keep copying the previous day when nothing changed.`,
+      headline: `Day ${currentDay} of ${FOLLOWUP_WINDOW_DAYS}`,
+      note: "phone follow-up",
       icon: PhoneCall,
       iconClass: "text-success",
       borderClass: "border-success/60",
@@ -312,10 +271,8 @@ function cardContent(
   }
 
   return {
-    headline: "Follow-up window closed",
-    subline: `The 35-day follow-up window closed on ${formatDay(
-      closeDate!,
-    )}. Past daily entries remain available below for review.`,
+    headline: "Follow-up closed",
+    note: closeDate ? formatDay(closeDate) : "",
     icon: CheckCircle2,
     iconClass: "text-success",
     borderClass: "border-border",
