@@ -35,10 +35,11 @@ export async function connectDB(): Promise<typeof mongoose> {
       serverSelectionTimeoutMS: 20000,
       socketTimeoutMS: 30000,
       maxIdleTimeMS: 30000,
+      bufferTimeoutMS: 20000,      // was default 10s -> exports were failing on serverless
       autoIndex: process.env.NODE_ENV !== "production",
       // Faster handshake for serverless
       bufferCommands: true,
-    });
+    } as any);
   }
   cached.conn = await cached.promise;
   return cached.conn;

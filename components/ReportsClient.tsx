@@ -3,7 +3,7 @@
 // Reports client: preset period filters, results table, export buttons.
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Calendar } from "lucide-react";
+import { Download, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Calendar, Loader2 } from "lucide-react";
 import { formatDay } from "@/lib/dates";
 import type { ReportFilters, ReportPeriod } from "@/lib/server/report-filter";
 
@@ -62,6 +62,7 @@ export function ReportsClient({ role }: ReportsClientProps) {
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [page, setPage] = useState(1);
+  const [exportState, setExportState] = useState<{ format: "xlsx" | "csv"; phase: "running" | "done" | "error"; error?: string } | null>(null);
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: "asc" | "desc" }>({
     key: "surgeryDate",
     direction: "desc",
@@ -139,6 +140,33 @@ export function ReportsClient({ role }: ReportsClientProps) {
     if (filters.completion) params.set("completion", filters.completion);
     if (filters.residence) params.set("residence", filters.residence);
     return `/api/reports/export?${params.toString()}`;
+  };
+
+  const runExport = async (format: "xlsx" | "csv") => {
+    setExportState({ format, phase: "running" });
+    try {
+      const res = await fetch(exportUrl(format), { credentials: "include" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error ?? `Export failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `rhd-report-${new Date().toISOString().slice(0, 10)}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setExportState({ format, phase: "done" });
+    } catch (err) {
+      setExportState({
+        format,
+        phase: "error",
+        error: err instanceof Error ? err.message : "Export failed. Please try again.",
+      });
+    }
   };
 
   const periodLabels: Record<ReportPeriod, string> = {
@@ -398,22 +426,77 @@ export function ReportsClient({ role }: ReportsClientProps) {
               />
               <span className="mt-0.5">De-identify export</span>
             </label>
-            <a
-              href={exportUrl("xlsx")}
-              className="flex min-h-[44px] items-center gap-1.5 rounded bg-accent px-3 text-bg"
-              onClick={() => setLoading(true)}
+            <button
+              type="button"
+              onClick={() => void runExport("xlsx")}
+              disabled={exportState?.phase === "running"}
+              className="flex min-h-[44px] items-center gap-1.5 rounded bg-accent px-3 text-bg disabled:opacity-60"
             >
               <Download size={16} /> Export Report (.xlsx)
-            </a>
-            <a
-              href={exportUrl("csv")}
-              className="flex min-h-[44px] items-center gap-1.5 rounded border border-border px-3 hover:border-accent"
+            </button>
+            <button
+              type="button"
+              onClick={() => void runExport("csv")}
+              disabled={exportState?.phase === "running"}
+              className="flex min-h-[44px] items-center gap-1.5 rounded border border-border px-3 hover:border-accent disabled:opacity-60"
             >
               <Download size={16} /> Export Report (.csv)
-            </a>
+            </button>
           </div>
         </div>
       </div>
+
+      {/* Export progress dialog */}
+      {exportState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Export progress"
+          >
+            {exportState.phase === "running" && (
+              <>
+                <div className="flex items-center gap-3">
+                  <Loader2 size={22} className="animate-spin text-accent" />
+                  <h2 className="text-lg font-semibold text-[var(--text)]">Exporting report…</h2>
+                </div>
+                <p className="mt-4 text-sm text-muted">Building your {exportState.format.toUpperCase()} file. Please wait.</p>
+              </>
+            )}
+            {exportState.phase === "done" && (
+              <>
+                <h2 className="text-lg font-semibold text-[var(--text)]">Export complete</h2>
+                <p className="mt-4 text-sm text-muted">Your {exportState.format.toUpperCase()} report is ready.</p>
+                <div className="mt-6 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setExportState(null)}
+                    className="min-h-[40px] rounded-lg border border-border bg-white px-4 font-medium text-[var(--text)] hover:border-accent hover:text-accent"
+                  >
+                    Done
+                  </button>
+                </div>
+              </>
+            )}
+            {exportState.phase === "error" && (
+              <>
+                <h2 className="text-lg font-semibold text-error">Export failed</h2>
+                <p className="mt-4 text-sm text-muted">{exportState.error ?? "Export failed. Please try again."}</p>
+                <div className="mt-6 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setExportState(null)}
+                    className="min-h-[40px] rounded-lg border border-border bg-white px-4 font-medium text-[var(--text)] hover:border-accent hover:text-accent"
+                  >
+                    Close
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Results table */}
       <div className="mt-4 rounded-card border border-border bg-surface overflow-hidden">
