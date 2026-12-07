@@ -1,6 +1,7 @@
 // Record counts above the report filters.
 
 import { NextResponse } from "next/server";
+import { connectDB } from "@/lib/db";
 import { getActor, hasRole } from "@/lib/server/session";
 import { countByFilters, type ReportFilters } from "@/lib/server/report-filter";
 
@@ -21,6 +22,7 @@ export async function GET(request: Request) {
     completion: (params.get("completion") as ReportFilters["completion"]) ?? undefined,
     residence: params.get("residence") ?? undefined,
   };
+  await connectDB();
   const counts = await countByFilters(filters);
   return NextResponse.json(counts);
 }

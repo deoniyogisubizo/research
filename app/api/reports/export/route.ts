@@ -4,6 +4,7 @@
 
 import { NextResponse } from "next/server";
 import { Readable } from "node:stream";
+import { connectDB, warmDB } from "@/lib/db";
 import { getActor, hasRole, requestMeta } from "@/lib/server/session";
 import { findForReport, describeFilters, type ReportFilters } from "@/lib/server/report-filter";
 import { toPatientView } from "@/lib/server/patients";
@@ -52,9 +53,9 @@ export async function GET(request: Request) {
     residence: params.get("residence") ?? undefined,
   };
 
+  await connectDB();
   const docs = await findForReport(filters);
-  const patients = docs.map(toPatientView);
-  const views = deidentified
+  const patients = docs.map(toPatientView);  const views = deidentified
     ? patients.map((patient) => ({ ...patient, names: null, phone: null, mrn: null }))
     : patients;
 
