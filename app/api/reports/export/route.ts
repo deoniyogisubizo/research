@@ -16,6 +16,19 @@ import { totalQuestions } from "@/config/fields";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
+/** Pull a finished Node stream into a Buffer so the response is a plain,
+ *  well-formed body. Buffering (instead of streaming through a web Readable)
+ *  is the reliable way to return binary files from serverless functions. */
+async function streamToBuffer(stream: Readable): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const s = stream as Readable;
+    s.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    s.on("end", () => resolve(Buffer.concat(chunks)));
+    s.on("error", (err) => reject(err));
+  });
+}
+
 export async function GET(request: Request) {
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -97,8 +110,9 @@ export async function GET(request: Request) {
   const stream = mode === "report"
     ? await workbookToStreamReport(views, meta, filters)
     : await workbookToStream(views, meta);
-  const webStream = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
-  return new NextResponse(webStream, {
+  const buffer = await streamToBuffer(stream);
+  return new NextResponse(new Uint8Array(buffer), {
+    status: 200,
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="${filenameBase}.xlsx"`,
