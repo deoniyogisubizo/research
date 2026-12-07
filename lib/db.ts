@@ -32,12 +32,12 @@ export async function connectDB(): Promise<typeof mongoose> {
       dbName: MONGODB_DB,
       maxPoolSize: 5,               // small warm pool per instance
       minPoolSize: 1,               // keep at least 1 alive
-      serverSelectionTimeoutMS: 5000,
-      socketTimeoutMS: 10000,
+      serverSelectionTimeoutMS: 20000,
+      socketTimeoutMS: 30000,
       maxIdleTimeMS: 30000,
       autoIndex: process.env.NODE_ENV !== "production",
       // Faster handshake for serverless
-      bufferCommands: false,
+      bufferCommands: true,
     });
   }
   cached.conn = await cached.promise;
