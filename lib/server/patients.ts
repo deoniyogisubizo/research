@@ -12,6 +12,7 @@ import { computeSectionStatuses, dateIntegrityErrors, isRecordComplete } from "@
 import { sanitizeSectionData, validateSectionData } from "@/schemas";
 import { writeAudit, diffFields } from "@/lib/audit";
 import { isValidMrn, normalizeMrn } from "@/lib/mrn";
+import { decryptField, isEncrypted } from "@/lib/crypto";
 import { loadFormQuestions } from "@/lib/server/form-settings";
 import {
   customOtherKey,
@@ -77,6 +78,21 @@ export interface PatientView {
   data: Record<string, any>;
 }
 
+/** Decrypts an encrypted identification value (names/phone) for the API
+ *  surface, so consumers get plaintext names instead of ciphertext or null. */
+function decryptIdentificationValue(value: unknown): string | null {
+  if (typeof value !== "string" || value === "") return null;
+  if (isEncrypted(value)) {
+    try {
+      const decrypted = decryptField(value);
+      return decrypted ? decrypted : null;
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
 export function toPatientView(doc: any): PatientView {
   // toObject() converts the whole document to plain objects and applies the
   // schema getters (decrypting names/phone). JSON.stringify alone would keep
@@ -101,8 +117,8 @@ export function toPatientView(doc: any): PatientView {
     clientId: plain.clientId,
     studyId: plain.studyId ?? null,
     mrn: plain.mrn,
-    names: data?.identification?.names ?? null,
-    phone: data?.identification?.phone ?? null,
+    names: decryptIdentificationValue(data?.identification?.names),
+    phone: decryptIdentificationValue(data?.identification?.phone),
     status: plain.status,
     sectionStatus,
     sectionUpdatedAt,

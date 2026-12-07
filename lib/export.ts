@@ -794,6 +794,32 @@ const REPORT_COLUMNS: ReportColumn[] = [
     width: 14,
     getValue: (p) => p.data?.s9_followup?.readmission30d ? "Yes" : "No",
   },
+  { key: "age", label: "Age", width: 8, getValue: (p) => p.data?.identification?.age ?? "—" },
+  { key: "telephone", label: "Telephone", width: 14, getValue: (p) => p.data?.identification?.phone ?? "—" },
+  { key: "residenceType", label: "Residence Type", width: 14, getValue: (p) => p.data?.s1_sociodemographic?.residenceType ?? "—" },
+  { key: "insurance", label: "Health Insurance", width: 18, getValue: (p) => p.data?.s1_sociodemographic?.insurance ?? "—" },
+  { key: "maritalStatus", label: "Marital Status", width: 16, getValue: (p) => p.data?.s1_sociodemographic?.maritalStatus ?? "—" },
+  { key: "occupation", label: "Primary Occupation", width: 22, getValue: (p) => p.data?.s1_sociodemographic?.occupation ?? "—" },
+  {
+    key: "comorbidities",
+    label: "Comorbidities",
+    width: 22,
+    getValue: (p) =>
+      Array.isArray(p.data?.s3_comorbidities?.comorbidities)
+        ? p.data.s3_comorbidities.comorbidities.join(", ")
+        : (p.data?.s3_comorbidities?.comorbidities ?? "—"),
+  },
+  {
+    key: "currentMedications",
+    label: "Current Medications",
+    width: 26,
+    getValue: (p) =>
+      Array.isArray(p.data?.s3_comorbidities?.currentMedications)
+        ? p.data.s3_comorbidities.currentMedications.join(", ")
+        : (p.data?.s3_comorbidities?.currentMedications ?? "—"),
+  },
+  { key: "smoking", label: "Smoking", width: 10, getValue: (p) => p.data?.s3_comorbidities?.smoking ?? "—" },
+  { key: "rhdDuration", label: "RHD Duration (yrs)", width: 16, getValue: (p) => p.data?.s2_rhdHistory?.rhdDuration ?? "—" },
 ];
 
 export function toCsvReport(patients: PatientView[], meta: ExportMeta, filters: ReportFilters): string {
