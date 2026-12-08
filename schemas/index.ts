@@ -41,13 +41,6 @@ function sectionRefinement(dataKey: string, data: Record<string, any>): Record<s
   const section = SECTIONS.find((s) => s.dataKey === dataKey)!;
   const values = (data?.[dataKey] ?? {}) as Record<string, any>;
 
-  if (dataKey === "s5_echo") {
-    const hasPasp = values.pasp !== null && values.pasp !== undefined;
-    const hasTrv = values.trv !== null && values.trv !== undefined;
-    if (!hasPasp && !hasTrv) {
-      issues._section = "Section 5 needs PASP or TRV to be completed.";
-    }
-  }
   if (dataKey === "s6_intraop") {
     const { cpbMinutes, crossClampMinutes } = values;
     if (

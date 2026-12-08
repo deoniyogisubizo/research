@@ -595,10 +595,10 @@ function writeDailyFollowupSheet(
 
   let row = 2;
   for (const patient of patients) {
-    const anchor = followupAnchor(patient.data, patient.createdAt);
+    const anchor = followupAnchor(patient.data);
     if (!anchor) continue;
     const entries = followupDailyEntries(patient.data);
-    for (let day = 1; day <= FOLLOWUP_WINDOW_DAYS; day += 1) {
+    for (let day = 0; day <= FOLLOWUP_WINDOW_DAYS; day += 1) {
       const dateKey = followupDayKey(anchor, day);
       const entry = entries[dateKey];
       if (!entry || !followupEntryHasData(entry)) continue;
@@ -820,6 +820,17 @@ const REPORT_COLUMNS: ReportColumn[] = [
   },
   { key: "smoking", label: "Smoking", width: 10, getValue: (p) => p.data?.s3_comorbidities?.smoking ?? "—" },
   { key: "rhdDuration", label: "RHD Duration (yrs)", width: 16, getValue: (p) => p.data?.s2_rhdHistory?.rhdDuration ?? "—" },
+  { key: "ageAtDiagnosis", label: "Age at Diagnosis (yrs)", width: 16, getValue: (p) => p.data?.s2_rhdHistory?.ageAtDiagnosis ?? "—" },
+  { key: "symptomOnset", label: "Symptom Onset", width: 16, getValue: (p) => p.data?.s2_rhdHistory?.symptomOnset ?? "—" },
+  { key: "firstFacility", label: "First Facility", width: 20, getValue: (p) => p.data?.s2_rhdHistory?.firstFacility ?? "—" },
+  { key: "timeToFirstVisit", label: "Time to First Visit (mos)", width: 22, getValue: (p) => p.data?.s2_rhdHistory?.timeToFirstVisit ?? "—" },
+  { key: "acuteRheumaticFever", label: "Acute Rheumatic Fever", width: 22, getValue: (p) => p.data?.s2_rhdHistory?.acuteRheumaticFever ?? "—" },
+  { key: "secondaryProphylaxis", label: "Secondary Prophylaxis", width: 24, getValue: (p) => p.data?.s2_rhdHistory?.secondaryProphylaxis ?? "—" },
+  { key: "waitingListMonths", label: "Waiting List (mos)", width: 20, getValue: (p) => p.data?.s2_rhdHistory?.waitingListMonths ?? "—" },
+  { key: "hfHospitalisations12m", label: "HF Hospitalisations (12m)", width: 24, getValue: (p) => p.data?.s2_rhdHistory?.hfHospitalisations12m ?? "—" },
+  { key: "strokeHistory", label: "Stroke/TIA History", width: 22, getValue: (p) => p.data?.s2_rhdHistory?.strokeHistory ?? "—" },
+  { key: "endocarditisHistory", label: "Endocarditis History", width: 24, getValue: (p) => p.data?.s2_rhdHistory?.endocarditisHistory ?? "—" },
+  { key: "atrialFibrillation", label: "AF/Flutter History", width: 20, getValue: (p) => p.data?.s2_rhdHistory?.atrialFibrillation ?? "—" },
 ];
 
 export function toCsvReport(patients: PatientView[], meta: ExportMeta, filters: ReportFilters): string {

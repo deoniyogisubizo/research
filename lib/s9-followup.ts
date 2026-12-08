@@ -1,11 +1,12 @@
 // 30-day follow-up day counting and per-day entries.
 //
-// Day 1 is the date of surgery (Section 6). If the surgery date is not filled
-// yet, the patient's creation date is used instead so the count can still run.
-// Days 1-30 are the main follow-up period; days 31-35 are the extra phone-call
-// window. Each calendar day stores its own s9 snapshot under
-// data.s9_followup.daily[YYYY-MM-DD], and the flat s9 fields mirror the latest
-// saved day so existing reports and Excel exports keep working.
+// Day 0 is the date of surgery (Section 6); day 30 is exactly 30 days later.
+// The count starts only when the surgery date exists, so a patient entered
+// late still lands on the correct post-operative day instead of restarting a
+// fresh 30-day window from registration. Days 0-30 are the main follow-up
+// period; days 31-35 are the extra phone-call window. Each calendar day stores
+// its own s9 snapshot under data.s9_followup.daily[YYYY-MM-DD], and the flat s9
+// fields mirror the latest saved day so reports and Excel exports keep working.
 
 import { addDays, isoDay, toDate } from "./dates";
 import { fieldsOf } from "@/config/fields";
@@ -14,12 +15,9 @@ export const FOLLOWUP_TOTAL_DAYS = 30;
 export const FOLLOWUP_EXTRA_DAYS = 5;
 export const FOLLOWUP_WINDOW_DAYS = FOLLOWUP_TOTAL_DAYS + FOLLOWUP_EXTRA_DAYS;
 
-export type FollowupSource = "surgery" | "created";
-
 export interface FollowupAnchor {
-  /** Calendar day the count starts on (local midnight). */
+  /** Calendar day the count starts on: the date of surgery (local midnight). */
   date: Date;
-  source: FollowupSource;
 }
 
 export type FollowupPhase = "no_anchor" | "before" | "countdown" | "due" | "phone" | "closed";
@@ -39,19 +37,15 @@ function dayIndex(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
 }
 
-/** The day used to start the follow-up count, or null when no date exists. */
+/** The date of surgery used to start the follow-up count, or null when unset. */
 export function followupAnchor(
   data: Record<string, any> | null | undefined,
-  createdAt: string | Date | null | undefined,
 ): FollowupAnchor | null {
   const surgery = startOfDay(data?.s6_intraop?.surgeryDate);
-  if (surgery) return { date: surgery, source: "surgery" };
-  const created = startOfDay(createdAt ?? "");
-  if (created) return { date: created, source: "created" };
-  return null;
+  return surgery ? { date: surgery } : null;
 }
 
-/** 1-based day number for a date relative to the anchor. */
+/** Days elapsed since surgery (day 0 = the date of surgery). */
 export function followupDayNumber(
   anchor: FollowupAnchor | Date,
   date: Date | string,
@@ -59,13 +53,13 @@ export function followupDayNumber(
   const base = anchor instanceof Date ? startOfDay(anchor) : startOfDay(anchor.date);
   const target = startOfDay(date);
   if (!base || !target) return 0;
-  return dayIndex(target) - dayIndex(base) + 1;
+  return dayIndex(target) - dayIndex(base);
 }
 
-/** Calendar date of day N (day 1 = the anchor date). */
+/** Calendar date of day N (day 0 = the date of surgery). */
 export function followupDayDate(anchor: FollowupAnchor | Date, day: number): Date {
   const base = anchor instanceof Date ? anchor : anchor.date;
-  return addDays(base, day - 1);
+  return addDays(base, day);
 }
 
 /** Storage key for day N in the daily map. */
@@ -82,15 +76,15 @@ export function currentFollowupDay(
   return followupDayNumber(anchor, today);
 }
 
-/** Days that can be opened for entry: day 1 through today, capped at day 35. */
+/** Days that can be opened for entry: surgery day through today, capped at 35. */
 export function maxEditableFollowupDay(currentDay: number | null): number {
-  if (currentDay === null) return 1;
-  return Math.min(Math.max(currentDay, 1), FOLLOWUP_WINDOW_DAYS);
+  if (currentDay === null) return 0;
+  return Math.min(Math.max(currentDay, 0), FOLLOWUP_WINDOW_DAYS);
 }
 
 export function followupPhase(currentDay: number | null): FollowupPhase {
   if (currentDay === null) return "no_anchor";
-  if (currentDay < 1) return "before";
+  if (currentDay < 0) return "before";
   if (currentDay < FOLLOWUP_TOTAL_DAYS) return "countdown";
   if (currentDay === FOLLOWUP_TOTAL_DAYS) return "due";
   if (currentDay <= FOLLOWUP_WINDOW_DAYS) return "phone";
@@ -167,13 +161,13 @@ export function followupFormEntry(
   return followupFieldsFromEntry({});
 }
 
-/** Latest day (1-35) with saved data, or null. */
+/** Latest day (0-35) with saved data, or null. */
 export function latestFollowupEntryDay(
   entries: Record<string, Record<string, any>>,
   anchor: FollowupAnchor,
 ): number | null {
   let latest: number | null = null;
-  for (let day = 1; day <= FOLLOWUP_WINDOW_DAYS; day += 1) {
+  for (let day = 0; day <= FOLLOWUP_WINDOW_DAYS; day += 1) {
     if (followupEntryHasData(entries[followupDayKey(anchor, day)])) latest = day;
   }
   return latest;
@@ -185,7 +179,7 @@ export function previousFollowupEntry(
   anchor: FollowupAnchor,
   day: number,
 ): { day: number; entry: Record<string, any> } | null {
-  if (day <= 1) return null;
+  if (day <= 0) return null;
   const entry = entries[followupDayKey(anchor, day - 1)];
   if (!entry || !followupEntryHasData(entry)) return null;
   return { day: day - 1, entry: followupFieldsFromEntry(entry) };
@@ -203,11 +197,11 @@ export function defaultFollowupDay(
   if (Object.keys(entries).length === 0 && hasLegacy) {
     return Math.min(FOLLOWUP_TOTAL_DAYS, maxDay);
   }
-  if (currentDay !== null && currentDay >= 1 && currentDay <= FOLLOWUP_WINDOW_DAYS) {
+  if (currentDay !== null && currentDay >= 0 && currentDay <= FOLLOWUP_WINDOW_DAYS) {
     return currentDay;
   }
   const latest = latestFollowupEntryDay(entries, anchor);
-  if (latest) return Math.min(latest, maxDay);
+  if (latest !== null) return Math.min(latest, maxDay);
   return maxDay;
 }
 
@@ -221,7 +215,7 @@ export function mirrorFollowupFlat(
   legacyFlat: Record<string, any> | null | undefined,
 ): Record<string, any> {
   const latest = latestFollowupEntryDay(entries, anchor);
-  if (latest) {
+  if (latest !== null) {
     return followupFieldsFromEntry(entries[followupDayKey(anchor, latest)]);
   }
   return followupFieldsFromEntry(legacyFlat);
@@ -270,16 +264,15 @@ export interface InitialFollowupState {
 /** Initial form state for a record opened directly on the s9 section. */
 export function initialFollowupState(
   data: Record<string, any> | null | undefined,
-  createdAt: string | Date | null | undefined,
   today: Date | string,
 ): InitialFollowupState {
-  const anchor = followupAnchor(data, createdAt);
+  const anchor = followupAnchor(data);
   const daily = followupDailyEntries(data);
   const legacy = data?.s9_followup ?? {};
   if (!anchor) {
     return {
       anchor: null,
-      day: 1,
+      day: 0,
       daily,
       sectionData: followupFieldsFromEntry(legacy),
     };

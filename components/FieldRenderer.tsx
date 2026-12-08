@@ -34,7 +34,7 @@ const CHECKBOX_INSTRUCTION = "Check all that apply.";
 export function FieldShell({
   label,
   unit,
-  required,
+  required: _required,
   autoTag,
   helpText,
   error,
@@ -66,10 +66,7 @@ export function FieldShell({
         {q !== undefined && (
           <span className="font-mono text-[16px] tabular-nums text-[var(--text-muted)]">{q}.</span>
         )}
-        <span className="font-semibold text-[18px] text-[var(--text)]">
-          {label}
-          {required && <span className="ml-1 text-[var(--error)]">*</span>}
-        </span>
+        <span className="font-semibold text-[18px] text-[var(--text)]">{label}</span>
         {unit && <span className="text-[14px] text-[var(--text-muted)]">({unit})</span>}
         {tag && (
           <span className="rounded border border-[var(--border)] px-1 text-[10px] uppercase tracking-wide text-[var(--text-muted)]">

@@ -14,7 +14,6 @@ import type { SectionId } from "@/config/types";
 import { validateSectionData, sanitizeSectionData } from "@/schemas";
 import {
   customOtherKey,
-  customQuestionStatus,
   questionsForSection,
   sanitizeCustomAnswers,
   validateCustomAnswers,
@@ -82,7 +81,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
   const [sectionId, setSectionId] = useState<SectionId>(ORDER.includes(initialSection as SectionId) ? (initialSection as SectionId) : "identification");
   const [s9Initial] = useState(() =>
     initialSection === "s9"
-      ? initialFollowupState(initialPatient.data, initialPatient.createdAt, today)
+      ? initialFollowupState(initialPatient.data, today)
       : null,
   );
   const [legacyS9Flat] = useState<Record<string, any>>(() => {
@@ -110,10 +109,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
   const s9PendingRef = useRef<Record<string, any> | null>(null);
   const mainRef = useRef<HTMLDivElement>(null);
 
-  const s9Anchor = useMemo(
-    () => followupAnchor(patient.data, patient.createdAt),
-    [patient.data, patient.createdAt],
-  );
+  const s9Anchor = useMemo(() => followupAnchor(patient.data), [patient.data]);
   const s9CurrentDay = useMemo(
     () => (s9Anchor ? currentFollowupDay(s9Anchor, todayKey) : null),
     [s9Anchor, todayKey],
@@ -215,7 +211,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
           setS9Day(day);
           if (!cancelled) setSectionData(followupFormEntry(entries, s9Anchor, day, legacyS9Flat));
         } else {
-          setS9Day(1);
+          setS9Day(0);
           if (!cancelled) setSectionData(followupFieldsFromEntry(patient.data?.s9_followup ?? {}));
         }
       } else {
@@ -266,11 +262,8 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
     // Use live data (patient.data + current sectionData) so the rail updates
     // immediately when a section is completed, without waiting for server response.
     const liveData = { ...patient.data, [dataKey]: sectionData };
-    const next = computeSectionStatuses(liveData);
-    const answers = sectionId === "custom" ? sectionData : (liveData.custom ?? {});
-    next.custom = customQuestionStatus(additionalQuestions, answers);
-    return next;
-  }, [patient.data, sectionId, sectionData, dataKey, additionalQuestions]);
+    return computeSectionStatuses(liveData, customQuestions);
+  }, [patient.data, sectionData, dataKey, customQuestions]);
 
   const conditionalVisible = useMemo(
     () => {
@@ -347,7 +340,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
 
   const selectS9Day = useCallback(
     async (nextDay: number) => {
-      const day = Math.min(Math.max(nextDay, 1), s9MaxDay);
+      const day = Math.min(Math.max(nextDay, 0), s9MaxDay);
       if (day === s9Day) return;
       await flushS9Save();
       if (!s9Anchor) return;

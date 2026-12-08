@@ -24,25 +24,24 @@ function question(overrides: Partial<CustomQuestion> = {}): CustomQuestion {
 }
 
 describe("custom question validation", () => {
-  it("requires a value for required short text", () => {
-    const result = validateCustomAnswers([question({ required: true })], {});
-    expect(result.success).toBe(false);
-    expect(result.issues.q_test).toMatch(/required/);
-    expect(validateCustomAnswers([question({ required: true })], { q_test: "   " }).success).toBe(false);
-    expect(validateCustomAnswers([question({ required: true })], { q_test: "answer" }).success).toBe(true);
+  it("accepts empty answers even when the legacy required flag is set", () => {
+    const text = question({ required: true });
+    expect(validateCustomAnswers([text], {}).success).toBe(true);
+    expect(validateCustomAnswers([text], { q_test: "   " }).success).toBe(true);
+    expect(validateCustomAnswers([text], { q_test: "answer" }).success).toBe(true);
   });
 
-  it("requires one radio option and supports Other", () => {
+  it("accepts an empty radio and supports Other without blocking", () => {
     const radio = question({
       type: "radio",
       required: true,
       options: ["Yes", "No"],
       allowOther: true,
     });
-    expect(validateCustomAnswers([radio], {}).success).toBe(false);
+    expect(validateCustomAnswers([radio], {}).success).toBe(true);
     expect(validateCustomAnswers([radio], { q_test: "Yes" }).success).toBe(true);
     expect(validateCustomAnswers([radio], { q_test: "Maybe" }).issues.q_test).toMatch(/no longer available/);
-    expect(validateCustomAnswers([radio], { q_test: OTHER_OPTION }).issues.q_test).toMatch(/Other/);
+    expect(validateCustomAnswers([radio], { q_test: OTHER_OPTION }).success).toBe(true);
     expect(
       validateCustomAnswers([radio], { q_test: OTHER_OPTION, [customOtherKey("q_test")]: "Maybe" }).success,
     ).toBe(true);
@@ -54,7 +53,7 @@ describe("custom question validation", () => {
       options: ["A", "B", "C"],
       required: true,
     });
-    expect(validateCustomAnswers([checkbox], { q_test: [] }).success).toBe(false);
+    expect(validateCustomAnswers([checkbox], { q_test: [] }).success).toBe(true);
     expect(validateCustomAnswers([checkbox], { q_test: ["A", "C"] }).success).toBe(true);
     expect(validateCustomAnswers([checkbox], { q_test: ["Z"] }).issues.q_test).toMatch(/no longer available/);
   });
@@ -76,6 +75,31 @@ describe("custom question status", () => {
     expect(customQuestionStatus(questions, {})).toBe("not_started");
     expect(customQuestionStatus(questions, { b: ["One"] })).toBe("in_progress");
     expect(customQuestionStatus(questions, { a: "answer", b: ["One"] })).toBe("complete");
+  });
+
+  it("needs every question, regardless of the legacy required flag", () => {
+    const questions = [
+      question({ id: "a", required: false }),
+      question({ id: "b", type: "checkbox", options: ["One"], order: 1, required: true }),
+    ];
+    expect(customQuestionStatus(questions, { a: "answer" })).toBe("in_progress");
+    expect(customQuestionStatus(questions, { b: ["One"] })).toBe("in_progress");
+    expect(customQuestionStatus(questions, { a: "answer", b: ["One"] })).toBe("complete");
+  });
+
+  it("needs the Other text before a question counts as answered", () => {
+    const radio = question({
+      type: "radio",
+      options: ["Yes", "No"],
+      allowOther: true,
+    });
+    expect(customQuestionStatus([radio], { q_test: OTHER_OPTION })).toBe("in_progress");
+    expect(
+      customQuestionStatus([radio], {
+        q_test: OTHER_OPTION,
+        [customOtherKey("q_test")]: "Maybe",
+      }),
+    ).toBe("complete");
   });
 
   it("is not started when there are no questions", () => {

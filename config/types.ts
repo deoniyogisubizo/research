@@ -41,7 +41,10 @@ export interface FieldDef {
   min?: number;
   max?: number;
   step?: number;
-  /** Required to mark the section complete (Identification, S5, S6, S8). */
+  /**
+   * Legacy completion hint. No field blocks a save, and a section is marked
+   * complete only when every field has an answer, so this flag is not enforced.
+   */
   required?: boolean;
   /** Checkbox groups with an "Other" text field: sibling <key>Other string. */
   other?: boolean;

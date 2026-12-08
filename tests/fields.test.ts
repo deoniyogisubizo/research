@@ -12,6 +12,7 @@ import { isFieldVisible, hiddenFieldValues } from "@/lib/rules";
 import { deriveSection, DERIVED_HANDLERS } from "@/lib/derived";
 import { EXPORT_COLUMNS } from "@/lib/export";
 import { buildFieldEntry } from "@/schemas/fields";
+import { validateSectionData } from "@/schemas";
 import { z } from "zod";
 
 describe("field registry", () => {
@@ -127,5 +128,13 @@ describe("zod builders", () => {
     const schema = z.object(buildFieldEntry(field));
     expect(schema.safeParse({ phone: "0788123456" }).success).toBe(true);
     expect(schema.safeParse({ phone: "1234" }).success).toBe(false);
+  });
+
+  it("accepts empty answers even in sections whose fields are marked required", () => {
+    // Completion is an indicator, not a save gate. These sections used to
+    // reject empty data; blank answers must now save and be filled later.
+    for (const id of ["identification", "s5", "s6", "s8"] as const) {
+      expect(validateSectionData(id, {}).success, `${id} should accept empty data`).toBe(true);
+    }
   });
 });

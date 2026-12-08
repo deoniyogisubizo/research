@@ -16,7 +16,6 @@ import { decryptField, isEncrypted } from "@/lib/crypto";
 import { loadFormQuestions } from "@/lib/server/form-settings";
 import {
   customOtherKey,
-  customQuestionStatus,
   questionsForSection,
   validateCustomAnswers,
 } from "@/lib/custom-questions";
@@ -189,10 +188,9 @@ export async function createPatient(
   const dateErrors = dateIntegrityErrors(data);
   if (dateErrors.length > 0) return { ok: false, error: dateErrors[0] };
 
-  const sectionStatuses = computeSectionStatuses(data);
-  // Only questions targeted at the "Additional questions" section count here.
-  sectionStatuses.custom = customQuestionStatus(questionsForSection(await loadFormQuestions(), "custom"), data.custom);
-  const complete = isRecordComplete(data);
+  const customQuestions = await loadFormQuestions();
+  const sectionStatuses = computeSectionStatuses(data, customQuestions);
+  const complete = isRecordComplete(data, customQuestions);
 
   try {
     const doc = await Patient.create({
@@ -238,7 +236,7 @@ export interface UpdateSectionInput {
    * time both succeed, while a stale write to the same section is rejected.
    */
   sectionUpdatedAt?: string | Date | null;
-  /** True when the clerk pressed "Save and Next": the section must validate. */
+  /** True when the clerk pressed "Save and Next": run format/date validation. */
   markComplete?: boolean;
 }
 
@@ -271,7 +269,7 @@ export async function updateSection(
 
   const dataKey = sectionDataKey(input.sectionId);
   const isCustom = input.sectionId === "custom";
-  const customQuestions = isCustom ? await loadFormQuestions() : [];
+  const customQuestions = await loadFormQuestions();
   const before = { ...(doc.data?.[dataKey] ?? {}) };
   const cleaned = sanitizeSectionData(input.sectionId, input.fields, doc.data ?? {});
   const derived = applyDerived(input.sectionId, { ...before, ...cleaned }, doc.data ?? {});
@@ -294,21 +292,24 @@ export async function updateSection(
   if (dateErrors.length > 0) return { ok: false, error: dateErrors[0] };
   if (input.markComplete) {
     // Same validation layer the client used; the server never trusts the client.
-    // Custom questions are checked against the current admin-defined list.
+    // Empty answers are accepted; only format/date rules can stop a save.
     const validation = isCustom
       ? validateCustomAnswers(customQuestions, after)
       : validateSectionData(sectionId, mergedData);
     if (!validation.success) {
       return {
-      ok: false,
-      error: validation.issues._section ?? Object.values(validation.issues)[0] ?? "Section is not complete",
-      code: "incomplete_section",
-      issues: validation.issues,
-    };
+        ok: false,
+        error:
+          validation.issues._section ??
+          Object.values(validation.issues)[0] ??
+          "Section has invalid answers",
+        code: "incomplete_section",
+        issues: validation.issues,
+      };
     }
     // Questions added to this section are validated together with the section.
     if (!isCustom) {
-      const sectionQuestions = questionsForSection(await loadFormQuestions(), input.sectionId);
+      const sectionQuestions = questionsForSection(customQuestions, input.sectionId);
       const customValidation = validateCustomAnswers(sectionQuestions, mergedData.custom ?? {});
       if (!customValidation.success) {
         return {
@@ -321,10 +322,7 @@ export async function updateSection(
     }
   }
 
-  const sectionStatuses = computeSectionStatuses(mergedData);
-  if (isCustom) {
-    sectionStatuses.custom = customQuestionStatus(questionsForSection(customQuestions, "custom"), after);
-  }
+  const sectionStatuses = computeSectionStatuses(mergedData, customQuestions);
   const filter: any = syncedAt
     ? { ...query, [`sectionUpdatedAt.${sectionId}`]: { $lte: syncedAt } }
     : { ...query, version: input.version ?? doc.version };
@@ -334,7 +332,11 @@ export async function updateSection(
     [`sectionStatus.${input.sectionId}`]: sectionStatuses[input.sectionId],
     [`sectionUpdatedAt.${input.sectionId}`]: new Date(),
     updatedBy: actor.userId,
-    status: isRecordComplete(mergedData) ? "complete" : "draft",
+    // A finished record stays finished while missing fields are filled later.
+    status:
+      doc.status === "complete" || isRecordComplete(mergedData, customQuestions)
+        ? "complete"
+        : "draft",
   };
   const result = await Patient.updateOne(filter, { $set, $inc: { version: 1 } });
   if (result.matchedCount === 0) {

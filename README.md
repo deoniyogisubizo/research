@@ -27,9 +27,10 @@ nothing else has to change.
 
 Admins can add extra questions without editing code: **Settings → Form settings / Manage questions**.
 The builder supports short answer, paragraph, multiple choice, checkboxes and dropdown, with help
-text, required rules and an optional "Other" field. Questions are saved in the `formsettings`
-collection and rendered under **Additional questions** in every patient record, where they follow the
-same offline save/sync path as the built-in sections.
+text and an optional "Other" field. Questions are saved in the `formsettings` collection and rendered
+under **Additional questions** in every patient record, where they follow the same offline save/sync
+path as the built-in sections. No field blocks a save; a section shows its completion checkmark only
+when every field (or every custom question) has an answer.
 
 ## Setup
 

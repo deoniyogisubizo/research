@@ -24,51 +24,45 @@ import { computeSectionStatus } from "@/lib/sections";
 import { isoDay } from "@/lib/dates";
 
 const surgeryData = { s6_intraop: { surgeryDate: "2026-01-10" } };
-const anchor = followupAnchor(surgeryData, "2026-01-01T08:00:00.000Z")!;
+const anchor = followupAnchor(surgeryData)!;
 
 describe("follow-up anchor", () => {
-  it("prefers the date of surgery", () => {
+  it("uses the date of surgery", () => {
     expect(isoDay(anchor.date)).toBe("2026-01-10");
-    expect(anchor.source).toBe("surgery");
   });
 
-  it("falls back to the patient creation date", () => {
-    const fallback = followupAnchor({}, "2026-01-03T08:00:00.000Z")!;
-    expect(isoDay(fallback.date)).toBe("2026-01-03");
-    expect(fallback.source).toBe("created");
-  });
-
-  it("returns null when no date exists", () => {
-    expect(followupAnchor({}, null)).toBeNull();
+  it("waits for the surgery date instead of restarting at registration", () => {
+    expect(followupAnchor({})).toBeNull();
+    expect(followupAnchor({ s6_intraop: { surgeryDate: null } })).toBeNull();
   });
 });
 
 describe("follow-up day math", () => {
-  it("counts day 1 on the surgery date", () => {
-    expect(followupDayNumber(anchor, "2026-01-10")).toBe(1);
-    expect(followupDayNumber(anchor, "2026-01-19")).toBe(10);
-    expect(followupDayNumber(anchor, "2026-01-09")).toBe(0);
+  it("counts day 0 on the surgery date", () => {
+    expect(followupDayNumber(anchor, "2026-01-10")).toBe(0);
+    expect(followupDayNumber(anchor, "2026-01-20")).toBe(10);
+    expect(followupDayNumber(anchor, "2026-01-09")).toBe(-1);
   });
 
   it("maps day numbers back to dates and keys", () => {
-    expect(isoDay(followupDayDate(anchor, 1))).toBe("2026-01-10");
-    expect(isoDay(followupDayDate(anchor, 30))).toBe("2026-02-08");
-    expect(isoDay(followupDayDate(anchor, 35))).toBe("2026-02-13");
-    expect(followupDayKey(anchor, 2)).toBe("2026-01-11");
+    expect(isoDay(followupDayDate(anchor, 0))).toBe("2026-01-10");
+    expect(isoDay(followupDayDate(anchor, 30))).toBe("2026-02-09");
+    expect(isoDay(followupDayDate(anchor, 35))).toBe("2026-02-14");
+    expect(followupDayKey(anchor, 1)).toBe("2026-01-11");
   });
 
-  it("reports the current day and caps the editable day at 35", () => {
-    expect(currentFollowupDay(anchor, "2026-02-08")).toBe(30);
+  it("reports the current post-op day and caps the editable day at 35", () => {
+    expect(currentFollowupDay(anchor, "2026-02-09")).toBe(30);
     expect(maxEditableFollowupDay(30)).toBe(30);
     expect(maxEditableFollowupDay(90)).toBe(FOLLOWUP_WINDOW_DAYS);
-    expect(maxEditableFollowupDay(-4)).toBe(1);
-    expect(maxEditableFollowupDay(null)).toBe(1);
+    expect(maxEditableFollowupDay(-4)).toBe(0);
+    expect(maxEditableFollowupDay(null)).toBe(0);
   });
 
   it("labels the 30-day and extra 5-day phases", () => {
     expect(followupPhase(null)).toBe("no_anchor");
-    expect(followupPhase(0)).toBe("before");
-    expect(followupPhase(1)).toBe("countdown");
+    expect(followupPhase(-1)).toBe("before");
+    expect(followupPhase(0)).toBe("countdown");
     expect(followupPhase(29)).toBe("countdown");
     expect(followupPhase(30)).toBe("due");
     expect(followupPhase(31)).toBe("phone");
@@ -125,11 +119,18 @@ describe("per-day entries", () => {
     expect(flat.nyha30d).toBeNull();
   });
 
-  it("opens today's day, or the latest day after the window", () => {
+  it("opens today's post-op day, or the latest day after the window", () => {
+    expect(defaultFollowupDay({}, anchor, 0, {})).toBe(0);
     expect(defaultFollowupDay(entries, anchor, 12, {})).toBe(12);
     expect(defaultFollowupDay(entries, anchor, 60, {})).toBe(30);
     expect(defaultFollowupDay({}, anchor, 60, { vitalStatus30d: "Alive" })).toBe(30);
     expect(defaultFollowupDay({}, anchor, 60, {})).toBe(35);
+  });
+
+  it("mirrors day 0 when it is the only saved day", () => {
+    const day0 = followupDayKey(anchor, 0);
+    const flat = mirrorFollowupFlat({ [day0]: { vitalStatus30d: "Alive" } }, anchor, {});
+    expect(flat.vitalStatus30d).toBe("Alive");
   });
 
   it("shows legacy flat values until daily tracking starts", () => {
@@ -151,12 +152,27 @@ describe("per-day entries", () => {
   it("builds initial state for a record opened on s9", () => {
     const state = initialFollowupState(
       { ...surgeryData, s9_followup: { daily: entries } },
-      "2026-01-01T08:00:00.000Z",
       "2026-01-12",
     );
-    expect(state.day).toBe(3);
-    expect(state.sectionData.vitalStatus30d).toBeNull();
+    expect(state.day).toBe(2);
+    expect(state.sectionData.vitalStatus30d).toBe("Alive");
+    expect(state.sectionData.nyha30d).toBe("II");
     expect(state.daily[day1].vitalStatus30d).toBe("Alive");
+  });
+
+  it("opens the correct remaining day for a patient registered late", () => {
+    const state = initialFollowupState(
+      { ...surgeryData, s9_followup: { daily: {} } },
+      "2026-01-30",
+    );
+    expect(state.day).toBe(20);
+    expect(FOLLOWUP_TOTAL_DAYS - state.day).toBe(10);
+  });
+
+  it("has no countdown until the surgery date is entered", () => {
+    const state = initialFollowupState({ s9_followup: { daily: {} } }, "2026-01-30");
+    expect(state.anchor).toBeNull();
+    expect(state.day).toBe(0);
   });
 });
 
@@ -179,11 +195,11 @@ describe("section status with daily entries", () => {
     expect(computeSectionStatus("s9", { s9_followup: { daily: {} } })).toBe("not_started");
   });
 
-  it("marks s9 complete when a day has data", () => {
+  it("keeps s9 in progress until every field in the day is filled", () => {
     expect(
       computeSectionStatus("s9", {
         s9_followup: { daily: { "2026-01-10": { vitalStatus30d: "Alive" } } },
       }),
-    ).toBe("complete");
+    ).toBe("in_progress");
   });
 });

@@ -1,6 +1,6 @@
 // Mongoose sub-schemas generated from the field registry. Every field is
-// optional (clients save partial records); required rules are enforced by the
-// Zod layer at section completion, not by Mongoose.
+// optional (clients save partial records); section completion is computed by
+// the status layer, not enforced by Mongoose.
 
 import { Schema, type SchemaDefinition, type SchemaOptions } from "mongoose";
 import type { FieldDef, SectionId } from "@/config/types";

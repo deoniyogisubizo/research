@@ -26,7 +26,7 @@ import {
 
 interface S9FollowupCardProps {
   anchor: FollowupAnchor | null;
-  /** Today's day number (may be < 1 or > 35). */
+  /** Today's post-op day (may be < 0 or > 35). */
   currentDay: number | null;
   /** Day currently open in the form. */
   day: number;
@@ -115,7 +115,7 @@ export function S9FollowupCard({
                 type="button"
                 aria-label="Previous day"
                 title="Previous day"
-                disabled={day <= 1}
+                disabled={day <= 0}
                 onClick={() => onSelectDay(day - 1)}
                 className="flex h-8 w-8 items-center justify-center rounded border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-40"
               >
@@ -128,9 +128,9 @@ export function S9FollowupCard({
                   onChange={(event) => onSelectDay(Number(event.target.value))}
                   className="h-8 rounded border border-border bg-bg px-1.5 font-mono text-[14px] text-[var(--text)]"
                 >
-                  {Array.from({ length: maxDay }, (_, index) => index + 1).map((value) => (
+                  {Array.from({ length: maxDay + 1 }, (_, value) => value).map((value) => (
                     <option key={value} value={value}>
-                      Day {value}
+                      {value === 0 ? "Day 0 · surgery" : `Day ${value}`}
                     </option>
                   ))}
                 </select>
@@ -145,7 +145,7 @@ export function S9FollowupCard({
               >
                 <ChevronRight size={15} />
               </button>
-              {currentDay !== null && currentDay >= 1 && currentDay <= maxDay && day !== currentDay && (
+              {currentDay !== null && currentDay >= 0 && currentDay <= maxDay && day !== currentDay && (
                 <button
                   type="button"
                   onClick={() => onSelectDay(currentDay)}
@@ -156,7 +156,7 @@ export function S9FollowupCard({
               )}
             </div>
 
-            {day > 1 && (
+            {day > 0 && (
               <button
                 type="button"
                 onClick={handleCopy}

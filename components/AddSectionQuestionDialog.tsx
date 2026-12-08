@@ -47,7 +47,6 @@ export function AddSectionQuestionDialog({
   const [type, setType] = useState<CustomQuestionType>("short_text");
   const [options, setOptions] = useState<string[]>(["Option 1", "Option 2"]);
   const [allowOther, setAllowOther] = useState(false);
-  const [required, setRequired] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -96,7 +95,7 @@ export function AddSectionQuestionDialog({
         label: trimmedLabel,
         helpText: helpText.trim(),
         type,
-        required,
+        required: false,
         order: existingQuestions.length,
         options: isChoiceQuestion(type) ? trimmedOptions : [],
         allowOther: allowOther && (type === "radio" || type === "checkbox"),
@@ -119,7 +118,6 @@ export function AddSectionQuestionDialog({
       setType("short_text");
       setOptions(["Option 1", "Option 2"]);
       setAllowOther(false);
-      setRequired(false);
     } catch {
       setError("Could not save the question. Check your connection and try again.");
     } finally {
@@ -242,15 +240,6 @@ export function AddSectionQuestionDialog({
             </div>
           )}
 
-          <label className="flex items-center gap-2 text-[13px]">
-            <input
-              type="checkbox"
-              checked={required}
-              onChange={(event) => setRequired(event.target.checked)}
-              className="h-4 w-4"
-            />
-            Required before this section can be completed
-          </label>
         </div>
 
         {error && <p className="mt-3 text-[13px] text-[var(--error)]">{error}</p>}

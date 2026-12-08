@@ -1,18 +1,129 @@
 // Section status computation and date integrity rules.
+//
+// No field blocks a save: clerks can enter part of a section and come back
+// later. The status is purely an indicator:
+//   not_started  -> nothing entered
+//   in_progress  -> some fields entered
+//   complete     -> every field in the section has an answer
+//
+// Identification and the nine numbered sections are judged on their registry
+// fields. The dynamic "Additional questions" section is judged on every custom
+// question assigned to it.
 
 import { SECTION_MAP, getSection } from "@/config/fields";
 import { COMPLETION_SECTIONS } from "@/config/types";
-import type { SectionId } from "@/config/types";
+import type { FieldDef, SectionId } from "@/config/types";
 import { isFieldVisible } from "./rules";
 import { isBefore } from "./dates";
+import {
+  OTHER_OPTION,
+  customQuestionHasAnswer,
+  customQuestionStatus,
+  questionsForSection,
+  type CustomQuestion,
+} from "./custom-questions";
 
 export type SectionStatus = "not_started" | "in_progress" | "complete";
 
 function hasValue(value: unknown): boolean {
-  if (value === null || value === undefined || value === "") return false;
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string") return value.trim() !== "";
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "boolean") return true;
+  if (value instanceof Date) return !Number.isNaN(value.getTime());
   if (Array.isArray(value)) return value.length > 0;
   if (typeof value === "object") return Object.keys(value as object).length > 0;
   return true;
+}
+
+/** True when one registry field has a complete answer. */
+export function fieldHasValue(field: FieldDef, values: Record<string, any>): boolean {
+  const value = values?.[field.key];
+
+  if (field.kind === "group") {
+    if (!value || typeof value !== "object" || value instanceof Date) return false;
+    if (Array.isArray(value)) {
+      // Array groups (e.g. repeated valve rows) count only when at least one
+      // row exists and every saved row is fully answered.
+      return (
+        value.length > 0 &&
+        value.every(
+          (item) =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            (field.subFields ?? []).every((sub) =>
+              fieldHasValue(sub, item as Record<string, any>),
+            ),
+        )
+      );
+    }
+    return (field.subFields ?? []).every((sub) =>
+      fieldHasValue(sub, value as Record<string, any>),
+    );
+  }
+
+  // false is a real answer ("No"), so only null/undefined count as empty.
+  if (field.kind === "boolean") return typeof value === "boolean";
+
+  if (field.kind === "date") {
+    return value instanceof Date ? !Number.isNaN(value.getTime()) : hasValue(value);
+  }
+
+  if (field.kind === "checkbox") {
+    const selected = Array.isArray(value)
+      ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+      : [];
+    if (selected.length === 0) return false;
+    if (field.other && selected.includes(OTHER_OPTION)) {
+      return hasValue(values?.[`${field.key}Other`]);
+    }
+    return true;
+  }
+
+  if (field.kind === "number") {
+    if (typeof value === "number") return Number.isFinite(value);
+    return hasValue(value);
+  }
+
+  // text / longtext / radio / select
+  return hasValue(value);
+}
+
+/** True when any part of a field (including a group subfield) was entered. */
+function fieldHasAnyValue(field: FieldDef, values: Record<string, any>): boolean {
+  const value = values?.[field.key];
+
+  if (field.kind === "group") {
+    if (!value || typeof value !== "object" || value instanceof Date) return false;
+    if (Array.isArray(value)) {
+      return value.some(
+        (item) =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          (field.subFields ?? []).some((sub) =>
+            fieldHasAnyValue(sub, item as Record<string, any>),
+          ),
+      );
+    }
+    return (field.subFields ?? []).some((sub) =>
+      fieldHasAnyValue(sub, value as Record<string, any>),
+    );
+  }
+
+  if (field.kind === "boolean") return typeof value === "boolean";
+
+  if (field.kind === "checkbox") {
+    if (
+      Array.isArray(value) &&
+      value.some((entry) => typeof entry === "string" && entry.trim() !== "")
+    ) {
+      return true;
+    }
+  } else if (hasValue(value)) {
+    return true;
+  }
+
+  return field.other ? hasValue(values?.[`${field.key}Other`]) : false;
 }
 
 export function sectionValues(sectionId: SectionId, data: Record<string, any>): Record<string, any> {
@@ -21,71 +132,93 @@ export function sectionValues(sectionId: SectionId, data: Record<string, any>): 
   return (data?.[section.dataKey] ?? {}) as Record<string, any>;
 }
 
-/** Required-field rules per section, including the S5 "pasp or trv" rule. */
-export function missingRequiredFields(
+/**
+ * Labels of the fields still empty in a section. For "custom", pass the full
+ * question list so every question assigned to that section can be checked.
+ */
+export function missingSectionFields(
   sectionId: SectionId,
   data: Record<string, any>,
+  customQuestions: CustomQuestion[] = [],
 ): string[] {
+  if (sectionId === "custom") {
+    return questionsForSection(customQuestions, "custom")
+      .filter((question) => !customQuestionHasAnswer(question, data?.custom))
+      .map((question) => question.label);
+  }
+
   const section = getSection(sectionId);
   if (!section) return [];
   const values = sectionValues(sectionId, data);
+  const visibleData = { ...values, ...data };
   const missing: string[] = [];
   for (const field of section.fields) {
-    if (!field.required) continue;
-    if (!isFieldVisible(field, { ...values, ...data })) continue;
-    if (!hasValue(values[field.key])) missing.push(field.label);
+    if (!isFieldVisible(field, visibleData)) continue;
+    // S5 accepts either PASP or TRV; they are handled together below.
+    if (sectionId === "s5" && (field.key === "pasp" || field.key === "trv")) continue;
+    if (!fieldHasValue(field, values)) missing.push(field.label);
   }
-  if (sectionId === "s5") {
-    const pasp = values.pasp;
-    const trv = values.trv;
-    if (!hasValue(pasp) && !hasValue(trv)) missing.push("PASP or TRV");
-    if (!hasValue(values.phSeverity)) missing.push("Pulmonary Hypertension Severity Classification");
+  if (sectionId === "s5" && !hasValue(values.pasp) && !hasValue(values.trv)) {
+    missing.push("PASP or TRV");
   }
   return missing;
 }
 
 export function sectionHasAnyValue(sectionId: SectionId, data: Record<string, any>): boolean {
+  if (sectionId === "custom") {
+    return Object.values(data?.custom ?? {}).some(hasValue);
+  }
   const values = sectionValues(sectionId, data);
-  return Object.values(values).some(hasValue);
+  const section = getSection(sectionId);
+  if (section?.fields.some((field) => fieldHasAnyValue(field, values))) return true;
+  // S9 keeps per-day snapshots beside the flat fields; a saved day counts as
+  // an entry even before the flat mirror is rebuilt.
+  if (sectionId === "s9") {
+    const daily = values.daily;
+    return Boolean(daily && typeof daily === "object" && Object.keys(daily as object).length > 0);
+  }
+  return false;
 }
 
 export function computeSectionStatus(
   sectionId: SectionId,
   data: Record<string, any>,
+  customQuestions: CustomQuestion[] = [],
 ): SectionStatus {
-  const missing = missingRequiredFields(sectionId, data);
-  const anyValue = sectionHasAnyValue(sectionId, data);
-  if (missing.length > 0) {
-    return anyValue ? "in_progress" : "not_started";
+  if (sectionId === "custom") {
+    return customQuestionStatus(questionsForSection(customQuestions, "custom"), data?.custom);
   }
-  // All required fields are present. Sections without required fields count as
-  // complete as soon as anything was entered, so clerks can move on with
-  // partial data; an untouched section stays not_started.
-  return anyValue || hasRequiredFields(sectionId) ? "complete" : "not_started";
-}
-
-function hasRequiredFields(sectionId: SectionId): boolean {
-  const section = getSection(sectionId);
-  if (!section) return false;
-  return section.fields.some((f) => f.required) || sectionId === "s5";
+  if (!sectionHasAnyValue(sectionId, data)) return "not_started";
+  return missingSectionFields(sectionId, data).length === 0 ? "complete" : "in_progress";
 }
 
 export function computeSectionStatuses(
   data: Record<string, any>,
+  customQuestions: CustomQuestion[] = [],
 ): Record<SectionId, SectionStatus> {
   const result = {} as Record<SectionId, SectionStatus>;
   for (const id of Object.keys(SECTION_MAP) as SectionId[]) {
-    result[id] = computeSectionStatus(id, data);
+    result[id] = computeSectionStatus(id, data, customQuestions);
   }
   return result;
 }
 
-export function isRecordComplete(data: Record<string, any>): boolean {
-  return COMPLETION_SECTIONS.every((id) => computeSectionStatus(id, data) === "complete");
+export function isRecordComplete(
+  data: Record<string, any>,
+  customQuestions: CustomQuestion[] = [],
+): boolean {
+  return COMPLETION_SECTIONS.every(
+    (id) => computeSectionStatus(id, data, customQuestions) === "complete",
+  );
 }
 
-export function countCompleteSections(data: Record<string, any>): number {
-  return COMPLETION_SECTIONS.filter((id) => computeSectionStatus(id, data) === "complete").length;
+export function countCompleteSections(
+  data: Record<string, any>,
+  customQuestions: CustomQuestion[] = [],
+): number {
+  return COMPLETION_SECTIONS.filter(
+    (id) => computeSectionStatus(id, data, customQuestions) === "complete",
+  ).length;
 }
 
 /** Human-readable date logic violations. */

@@ -21,6 +21,7 @@ export interface CustomQuestion {
   label: string;
   helpText: string;
   type: CustomQuestionType;
+  /** Legacy flag kept for stored settings; completion now requires every question. */
   required: boolean;
   order: number;
   options: string[];
@@ -93,7 +94,11 @@ function otherSelected(question: CustomQuestion, value: unknown): boolean {
   return value === OTHER_OPTION;
 }
 
-/** Required/format rules for the saved answers of one record. */
+/**
+ * Format rules for saved answers. Empty answers are always accepted: no custom
+ * question blocks a save, and an unanswered question only keeps the section
+ * from showing its completion checkmark.
+ */
 export function validateCustomAnswers(
   questions: CustomQuestion[],
   answers: Record<string, unknown> | null | undefined,
@@ -109,36 +114,13 @@ export function validateCustomAnswers(
       const selected = Array.isArray(raw)
         ? raw.filter((value): value is string => typeof value === "string")
         : [];
-      if (question.required && selected.length === 0) {
-        issues[question.id] = `${question.label} is required.`;
-        continue;
-      }
       if (selected.some((value) => !allowed.includes(value))) {
         issues[question.id] = `${question.label} contains an option that is no longer available.`;
-        continue;
       }
     } else if (question.type === "radio" || question.type === "dropdown") {
       const selected = typeof raw === "string" ? raw.trim() : "";
-      if (question.required && !selected) {
-        issues[question.id] = `${question.label} is required.`;
-        continue;
-      }
       if (selected && !allowed.includes(selected)) {
         issues[question.id] = `${question.label} contains an option that is no longer available.`;
-        continue;
-      }
-    } else {
-      const text = typeof raw === "string" ? raw.trim() : "";
-      if (question.required && !text) {
-        issues[question.id] = `${question.label} is required.`;
-      }
-      continue;
-    }
-
-    if (otherSelected(question, raw)) {
-      const other = values[customOtherKey(question.id)];
-      if (typeof other !== "string" || !other.trim()) {
-        issues[question.id] = `Please specify the "Other" answer for ${question.label}.`;
       }
     }
   }
@@ -152,8 +134,35 @@ export function customQuestionHasAnswer(
 ): boolean {
   const raw = answers?.[question.id];
   if (isEmptyAnswer(raw)) return false;
-  if (Array.isArray(raw)) return raw.length > 0;
+
+  if (question.type === "checkbox") {
+    const selected = Array.isArray(raw)
+      ? raw.filter((value): value is string => typeof value === "string" && value.trim() !== "")
+      : [];
+    if (selected.length === 0) return false;
+    if (otherSelected(question, selected)) {
+      return !isEmptyAnswer(answers?.[customOtherKey(question.id)]);
+    }
+    return true;
+  }
+
+  if (
+    (question.type === "radio" || question.type === "dropdown") &&
+    otherSelected(question, raw)
+  ) {
+    return !isEmptyAnswer(answers?.[customOtherKey(question.id)]);
+  }
+
   return true;
+}
+
+/** True when any part of the question was touched (e.g. "Other" selected). */
+function customQuestionHasAnyAnswer(
+  question: CustomQuestion,
+  answers: Record<string, unknown> | null | undefined,
+): boolean {
+  if (!isEmptyAnswer(answers?.[question.id])) return true;
+  return Boolean(question.allowOther) && !isEmptyAnswer(answers?.[customOtherKey(question.id)]);
 }
 
 /** Section status for the dynamic "Additional questions" section. */
@@ -162,10 +171,12 @@ export function customQuestionStatus(
   answers: Record<string, unknown> | null | undefined,
 ): "not_started" | "in_progress" | "complete" {
   if (questions.length === 0) return "not_started";
-  const anyValue = questions.some((question) => customQuestionHasAnswer(question, answers));
-  const validation = validateCustomAnswers(questions, answers);
-  if (!validation.success) return anyValue ? "in_progress" : "not_started";
-  return anyValue || questions.some((question) => question.required) ? "complete" : "not_started";
+  if (!questions.some((question) => customQuestionHasAnyAnswer(question, answers))) {
+    return "not_started";
+  }
+  return questions.every((question) => customQuestionHasAnswer(question, answers))
+    ? "complete"
+    : "in_progress";
 }
 
 /** Cleans settings read from the database / supplied by the server. */

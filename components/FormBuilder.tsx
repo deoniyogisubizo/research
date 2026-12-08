@@ -485,26 +485,7 @@ export function FormBuilder({ initialQuestions }: FormBuilderProps) {
                   </label>
                 )}
 
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={question.required}
-                      aria-label={`Mark "${question.label || "question"}" required`}
-                      onClick={() => updateQuestion(question.id, { required: !question.required })}
-                      className={`relative h-6 w-11 rounded-full transition-colors ${
-                        question.required ? "bg-accent" : "bg-border"
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                          question.required ? "translate-x-[22px]" : "translate-x-0.5"
-                        }`}
-                      />
-                    </button>
-                    <span>Required</span>
-                  </div>
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
                   <div className="flex items-center gap-1">
                     <button
                       type="button"

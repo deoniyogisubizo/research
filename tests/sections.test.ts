@@ -4,137 +4,186 @@ import {
   computeSectionStatuses,
   isRecordComplete,
   countCompleteSections,
-  missingRequiredFields,
+  missingSectionFields,
   dateIntegrityErrors,
 } from "@/lib/sections";
+import { SECTIONS, getSection } from "@/config/fields";
+import type { FieldDef, SectionId } from "@/config/types";
 
-const IDENT = {
-  names: "UWISE Aline",
-  mrn: "KF100001",
-  age: 34,
-  sex: "Female",
-};
+function valueFor(field: FieldDef): any {
+  switch (field.kind) {
+    case "boolean":
+      // false is a real answer ("No") and must count as filled.
+      return false;
+    case "number":
+      return field.min ?? 1;
+    case "date":
+      return "2026-01-10";
+    case "radio":
+    case "select":
+      return field.options?.[0]?.value ?? "option";
+    case "checkbox":
+      return [field.options?.[0]?.value ?? "option"];
+    case "group": {
+      const group: Record<string, any> = {};
+      for (const sub of field.subFields ?? []) group[sub.key] = valueFor(sub);
+      return group;
+    }
+    case "longtext":
+      return "Long answer";
+    case "text":
+    default:
+      if (field.key === "mrn") return "KF100001";
+      if (field.key === "phone") return "0788123456";
+      return "answer";
+  }
+}
 
-function record(data: Record<string, any>): Record<string, any> {
-  return { identification: IDENT, ...data };
+function completeSection(sectionId: SectionId): Record<string, any> {
+  const section = getSection(sectionId)!;
+  const data: Record<string, any> = {};
+  for (const field of section.fields) data[field.key] = valueFor(field);
+  return data;
+}
+
+function record(overrides: Record<string, any> = {}): Record<string, any> {
+  const data: Record<string, any> = {};
+  for (const section of SECTIONS) {
+    if (section.id === "custom") continue;
+    data[section.dataKey] = completeSection(section.id);
+  }
+  return { ...data, ...overrides };
 }
 
 describe("section status", () => {
-  it("identification with all required fields is complete", () => {
-    expect(computeSectionStatus("identification", record({}))).toBe("complete");
+  it("marks a section with every field filled as complete", () => {
+    expect(computeSectionStatus("identification", record())).toBe("complete");
+    expect(computeSectionStatus("s1", record())).toBe("complete");
   });
 
-  it("identification with only the name is in progress", () => {
-    expect(computeSectionStatus("identification", { identification: { names: "UWISE Aline" } })).toBe(
-      "in_progress",
-    );
-  });
-
-  it("an untouched optional section is not started", () => {
-    expect(computeSectionStatus("s1", record({}))).toBe("not_started");
-  });
-
-  it("an optional section becomes complete as soon as anything is entered", () => {
-    const data = record({ s1_sociodemographic: { residence: "Kigali" } });
-    expect(computeSectionStatus("s1", data)).toBe("complete");
-  });
-
-  it("s5 needs PASP or TRV plus the severity class", () => {
-    const missing = missingRequiredFields("s5", record({ s5_echo: { lvefSimpson: 55 } }));
-    expect(missing).toContain("PASP or TRV");
-    expect(missing).toContain("Pulmonary Hypertension Severity Classification");
-    const withPasp = record({ s5_echo: { pasp: 60, phSeverity: "Severe" } });
-    expect(missingRequiredFields("s5", withPasp)).toHaveLength(0);
-    expect(computeSectionStatus("s5", withPasp)).toBe("complete");
-    const withTrv = record({ s5_echo: { trv: 3.2, phSeverity: "Moderate" } });
-    expect(missingRequiredFields("s5", withTrv)).toHaveLength(0);
-  });
-
-  it("s6 needs the surgery date and procedures", () => {
-    const data = record({ s6_intraop: { surgeryDate: "2026-01-10" } });
-    expect(missingRequiredFields("s6", data)).toContain("Procedure(s)");
-    const complete = record({
-      s6_intraop: { surgeryDate: "2026-01-10", procedures: ["MV replacement"] },
-    });
-    expect(missingRequiredFields("s6", complete)).toHaveLength(0);
-  });
-
-  it("s8 needs the discharge status", () => {
-    expect(missingRequiredFields("s8", record({}))).toContain("Status at the time of discharge");
+  it("keeps a partially filled section in progress", () => {
     expect(
-      missingRequiredFields("s8", record({ s8_discharge: { dischargeStatus: "Alive" } })),
-    ).toHaveLength(0);
+      computeSectionStatus("identification", { identification: { names: "UWISE Aline" } }),
+    ).toBe("in_progress");
+    expect(
+      computeSectionStatus("s1", {
+        s1_sociodemographic: { residence: "Kigali" },
+      }),
+    ).toBe("in_progress");
   });
 
-  it("a record is complete only when all 9 sections are complete", () => {
-    const partial = record({ s1_sociodemographic: { residence: "Kigali" } });
-    expect(isRecordComplete(partial)).toBe(false);
-    expect(countCompleteSections(partial)).toBe(1);
+  it("marks an untouched section as not started", () => {
+    expect(computeSectionStatus("s1", record({ s1_sociodemographic: {} }))).toBe("not_started");
+    expect(computeSectionStatus("s8", record({ s8_discharge: {} }))).toBe("not_started");
+  });
 
-    const full = record({
-      s1_sociodemographic: { residence: "Kigali" },
-      s2_rhdHistory: { nyhaPreop: "II" },
-      s3_comorbidities: { smoking: "Never" },
-      s4_preop: { weightKg: 60 },
-      s5_echo: { pasp: 45, phSeverity: "Mild" },
-      s6_intraop: { surgeryDate: "2026-02-01", procedures: ["MV replacement"] },
-      s7_postop: { ventilationHours: 12 },
-      s8_discharge: { dischargeStatus: "Alive" },
-      s9_followup: { vitalStatus30d: "Alive" },
-    });
-    expect(isRecordComplete(full)).toBe(true);
-    expect(countCompleteSections(full)).toBe(9);
+  it("reports every unanswered field, not just the old required ones", () => {
+    const section = getSection("s1")!;
+    for (const field of section.fields) {
+      const partial = completeSection("s1");
+      delete partial[field.key];
+      expect(
+        missingSectionFields("s1", { s1_sociodemographic: partial }),
+        `${field.key} should be reported missing`,
+      ).toContain(field.label);
+    }
+  });
+
+  it("accepts false as an answer for boolean fields", () => {
+    const field = getSection("s7")!.fields.find((entry) => entry.kind === "boolean")!;
+    const values = completeSection("s7");
+    values[field.key] = null;
+    expect(missingSectionFields("s7", { s7_postop: values })).toContain(field.label);
+    values[field.key] = false;
+    expect(missingSectionFields("s7", { s7_postop: values })).not.toContain(field.label);
+  });
+
+  it("requires every subfield of a group", () => {
+    const partial = completeSection("s4");
+    partial.hb = { value: 10.5 };
+    expect(missingSectionFields("s4", { s4_preop: partial })).toContain("Hb");
+    partial.hb = { value: 10.5, category: "mild" };
+    expect(missingSectionFields("s4", { s4_preop: partial })).not.toContain("Hb");
+  });
+
+  it("s5 accepts PASP or TRV plus all other fields", () => {
+    const withPasp = completeSection("s5");
+    withPasp.trv = null;
+    expect(missingSectionFields("s5", { s5_echo: withPasp })).toHaveLength(0);
+    expect(computeSectionStatus("s5", { s5_echo: withPasp })).toBe("complete");
+
+    const withTrv = completeSection("s5");
+    withTrv.pasp = null;
+    expect(missingSectionFields("s5", { s5_echo: withTrv })).toHaveLength(0);
+
+    const neither = completeSection("s5");
+    neither.pasp = null;
+    neither.trv = null;
+    expect(missingSectionFields("s5", { s5_echo: neither })).toContain("PASP or TRV");
+    expect(computeSectionStatus("s5", { s5_echo: neither })).toBe("in_progress");
+  });
+
+  it("marks the whole record complete only when all 9 sections are complete", () => {
+    expect(isRecordComplete(record())).toBe(true);
+    expect(countCompleteSections(record())).toBe(9);
+
+    const partial = record();
+    delete partial.s8_discharge.dischargeStatus;
+    expect(isRecordComplete(partial)).toBe(false);
+    expect(countCompleteSections(partial)).toBe(8);
   });
 
   it("counts statuses across sections", () => {
-    const statuses = computeSectionStatuses(record({ s1_sociodemographic: { residence: "Kigali" } }));
+    const statuses = computeSectionStatuses(
+      record({ s1_sociodemographic: { residence: "Kigali" } }),
+    );
     expect(statuses.identification).toBe("complete");
-    expect(statuses.s1).toBe("complete");
-    expect(statuses.s2).toBe("not_started");
+    expect(statuses.s1).toBe("in_progress");
+    expect(statuses.s2).toBe("complete");
   });
 });
 
 describe("date integrity", () => {
   it("accepts a consistent timeline", () => {
-    const data = record({
+    const data = {
       s6_intraop: { surgeryDate: "2026-01-10" },
       s7_postop: {
         icuAdmissionDate: "2026-01-10",
         icuDischargeDate: "2026-01-14",
       },
       s8_discharge: { hospitalDischargeDate: "2026-01-20" },
-    });
+    };
     expect(dateIntegrityErrors(data)).toHaveLength(0);
   });
 
   it("rejects ICU admission before surgery", () => {
-    const data = record({
+    const data = {
       s6_intraop: { surgeryDate: "2026-01-10" },
       s7_postop: { icuAdmissionDate: "2026-01-08" },
-    });
+    };
     expect(dateIntegrityErrors(data)[0]).toMatch(/ICU admission date must be on or after/);
   });
 
   it("rejects ICU discharge before ICU admission", () => {
-    const data = record({
+    const data = {
       s7_postop: { icuAdmissionDate: "2026-01-12", icuDischargeDate: "2026-01-11" },
-    });
+    };
     expect(dateIntegrityErrors(data)[0]).toMatch(/ICU discharge date must be on or after/);
   });
 
   it("rejects hospital discharge before ICU discharge", () => {
-    const data = record({
+    const data = {
       s7_postop: { icuDischargeDate: "2026-01-20" },
       s8_discharge: { hospitalDischargeDate: "2026-01-18" },
-    });
+    };
     expect(dateIntegrityErrors(data)[0]).toMatch(/Hospital discharge date must be on or after/);
   });
 
   it("rejects a death date before surgery", () => {
-    const data = record({
+    const data = {
       s6_intraop: { surgeryDate: "2026-01-10" },
       s8_discharge: { hospitalDeathDate: "2026-01-09" },
-    });
+    };
     expect(dateIntegrityErrors(data)[0]).toMatch(/Date of hospital death must be on or after/);
   });
 });

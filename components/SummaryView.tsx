@@ -1,20 +1,15 @@
 "use client";
 
-// Summary after Section 9: sections completed, missing required fields, and
-// the Finish record button.
+// Summary after Section 9: sections completed, fields still empty, and the
+// Finish record button. Finishing is allowed at any time.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { SectionRail } from "./SectionRail";
 import { SECTIONS } from "@/config/fields";
 import { COMPLETION_SECTIONS } from "@/config/types";
-import { computeSectionStatuses, missingRequiredFields } from "@/lib/sections";
-import {
-  customQuestionStatus,
-  questionsForSection,
-  validateCustomAnswers,
-  type CustomQuestion,
-} from "@/lib/custom-questions";
+import { computeSectionStatuses, missingSectionFields } from "@/lib/sections";
+import { questionsForSection, type CustomQuestion } from "@/lib/custom-questions";
 import type { PatientView } from "@/lib/server/patients";
 
 function findFieldQ(sectionId: string, fieldLabel: string): number | null {
@@ -34,25 +29,16 @@ export function SummaryView({
   const router = useRouter();
   const [state, setState] = useState<"idle" | "saving" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
-  const statuses = computeSectionStatuses(patient.data);
+  const statuses = computeSectionStatuses(patient.data, customQuestions);
   // Only questions owned by the "Additional questions" section count here.
   const additionalQuestions = questionsForSection(customQuestions, "custom");
-  statuses.custom = customQuestionStatus(additionalQuestions, patient.data?.custom);
   const completeCount = COMPLETION_SECTIONS.filter((id) => statuses[id] === "complete").length;
 
   const missing = SECTIONS.map((section) => ({
     section: section.num ? `S${section.num}. ${section.title}` : section.title,
     id: section.id,
-    fields: missingRequiredFields(section.id, patient.data),
+    fields: missingSectionFields(section.id, patient.data, customQuestions),
   })).filter((entry) => entry.fields.length > 0);
-
-  if (additionalQuestions.length > 0) {
-    const customValidation = validateCustomAnswers(additionalQuestions, patient.data?.custom);
-    const customMissing = Object.values(customValidation.issues);
-    if (customMissing.length > 0) {
-      missing.push({ section: "Additional questions", id: "custom", fields: customMissing });
-    }
-  }
 
   return (
     // Same page margin as every other screen in the app (max-w-6xl + padding).
@@ -74,10 +60,12 @@ export function SummaryView({
           <div className="mx-auto w-full max-w-[660px] lg:pl-6">
           <div className="rounded-card border border-border bg-surface p-3">
             {missing.length === 0 ? (
-              <p className="text-success">All required fields are present. The record is ready to finish.</p>
+              <p className="text-success">All fields are filled. The record is ready to finish.</p>
             ) : (
               <>
-                <p className="text-muted">Missing required fields:</p>
+                <p className="text-muted">
+                  Fields still empty (you can finish now and fill them later):
+                </p>
                 <ul className="mt-2 space-y-1">
                   {missing.map((entry) => (
                     <li key={entry.section}>
