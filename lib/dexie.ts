@@ -11,6 +11,8 @@ export interface PatientLocal {
   clientId: string;
   /** Server _id once the record has been synced (needed for delete/restore). */
   serverId?: string;
+  /** Set once the record leaves the working queue; still part of the dataset. */
+  archivedAt?: string | null;
   mrn: string;
   studyId: string | null;
   names: string | null;

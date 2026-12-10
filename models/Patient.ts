@@ -46,6 +46,8 @@ const PatientSchema = new Schema(
     },
     deletedAt: { type: Date, default: null },
     deletedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    archivedAt: { type: Date, default: null },
+    archivedBy: { type: Schema.Types.ObjectId, ref: "User" },
     isDemo: { type: Boolean, default: false },
     data: {
       identification: sectionSchemas.identification,
@@ -77,6 +79,8 @@ PatientSchema.index(
 PatientSchema.index({ mrnSearch: 1 });
 PatientSchema.index({ status: 1, updatedAt: -1 });
 PatientSchema.index({ deletedAt: 1 });
+PatientSchema.index({ archivedAt: 1 });
+PatientSchema.index({ archivedAt: 1, updatedAt: -1 });
 PatientSchema.index({ "data.s6_intraop.surgeryDate": -1 });
 PatientSchema.index({ "data.s5_echo.phSeverity": 1 });
 PatientSchema.index({ "data.identification.sex": 1 });
@@ -116,6 +120,8 @@ export interface PatientDocument extends Document {
   sectionUpdatedAt: Record<string, Date>;
   deletedAt: Date | null;
   deletedBy?: any;
+  archivedAt: Date | null;
+  archivedBy?: any;
   isDemo: boolean;
   data: Record<string, any>;
   createdAt: Date;

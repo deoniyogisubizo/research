@@ -71,11 +71,19 @@ export interface PatientView {
   version: number;
   schemaVersion: number;
   deletedAt: string | null;
+  archivedAt: string | null;
   isDemo: boolean;
   createdAt: string;
   updatedAt: string;
   data: Record<string, any>;
 }
+
+/** Lifecycle scopes. Re-exported so callers keep importing from here. */
+export type { PatientScope } from "@/lib/patient-scope";
+export { scopeFilter } from "@/lib/patient-scope";
+
+import { scopeFilter } from "@/lib/patient-scope";
+import type { PatientScope } from "@/lib/patient-scope";
 
 /** Decrypts an encrypted identification value (names/phone) for the API
  *  surface, so consumers get plaintext names instead of ciphertext or null. */
@@ -124,6 +132,7 @@ export function toPatientView(doc: any): PatientView {
     version: plain.version,
     schemaVersion: plain.schemaVersion,
     deletedAt: plain.deletedAt ? new Date(plain.deletedAt).toISOString() : null,
+    archivedAt: plain.archivedAt ? new Date(plain.archivedAt).toISOString() : null,
     isDemo: Boolean(plain.isDemo),
     createdAt: plain.createdAt ? new Date(plain.createdAt).toISOString() : "",
     updatedAt: plain.updatedAt ? new Date(plain.updatedAt).toISOString() : "",
@@ -384,6 +393,120 @@ export async function softDeletePatient(
   return { ok: true };
 }
 
+/**
+ * Hides a record from the working queue without removing it from reports or
+ * exports. Distinct from delete: archived records are still part of the study
+ * dataset and are still editable.
+ */
+export async function archivePatient(
+  input: { patientId: string },
+  actor: Actor,
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+): Promise<ServiceResult<{}>> {
+  const doc = await Patient.findById(input.patientId);
+  if (!doc) return { ok: false, error: "Record not found", code: "not_found" };
+  if (doc.deletedAt) {
+    return { ok: false, error: "Deleted records cannot be archived. Restore it first.", code: "deleted" };
+  }
+  if (doc.archivedAt) {
+    return { ok: false, error: "Record is already archived", code: "already_archived" };
+  }
+  await Patient.updateOne(
+    { _id: doc._id, version: doc.version },
+    { $set: { archivedAt: new Date(), archivedBy: actor.userId }, $inc: { version: 1 } },
+  );
+  await writeAudit({
+    userId: actor.userId,
+    username: actor.username,
+    action: "archive",
+    patientId: String(doc._id),
+    mrn: doc.mrn,
+    changes: [{ path: "archivedAt", from: null, to: "now" }],
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return { ok: true };
+}
+
+/** Returns an archived record to the working queue. Exports never change. */
+export async function unarchivePatient(
+  input: { patientId: string },
+  actor: Actor,
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+): Promise<ServiceResult<{}>> {
+  const doc = await Patient.findById(input.patientId);
+  if (!doc) return { ok: false, error: "Record not found", code: "not_found" };
+  if (!doc.archivedAt) {
+    return { ok: false, error: "Record is not archived", code: "not_archived" };
+  }
+  await Patient.updateOne(
+    { _id: doc._id, version: doc.version },
+    { $set: { archivedAt: null, archivedBy: null } as any, $inc: { version: 1 } },
+  );
+  await writeAudit({
+    userId: actor.userId,
+    username: actor.username,
+    action: "unarchive",
+    patientId: String(doc._id),
+    mrn: doc.mrn,
+    changes: [{ path: "archivedAt", from: "now", to: null }],
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return { ok: true };
+}
+
+/** Permanent removal of a single soft-deleted record. Irreversible. */
+export async function purgePatient(
+  input: { patientId: string },
+  actor: Actor,
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+): Promise<ServiceResult<{}>> {
+  const doc = await Patient.findById(input.patientId);
+  // Only deleted records may be purged; active and archived ones are protected.
+  if (!doc || !doc.deletedAt) {
+    return { ok: false, error: "Record not found in deleted records", code: "not_found" };
+  }
+  await Patient.deleteOne({ _id: doc._id });
+  await writeAudit({
+    userId: actor.userId,
+    username: actor.username,
+    action: "purge",
+    patientId: String(doc._id),
+    mrn: doc.mrn,
+    changes: [{ path: "record", from: "deleted", to: "purged" }],
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return { ok: true };
+}
+
+/** "Empty deleted" - permanently removes every soft-deleted record. */
+export async function purgeDeletedPatients(
+  actor: Actor,
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+): Promise<ServiceResult<{ purged: number }>> {
+  const docs = await Patient.find({ deletedAt: { $ne: null } }).select("_id mrn").lean();
+  if (docs.length === 0) return { ok: true, purged: 0 };
+  const result = await Patient.deleteMany({ deletedAt: { $ne: null } });
+  const purged = result.deletedCount ?? docs.length;
+  // One audit entry per record: the audit log is append-only and is the only
+  // remaining trace once the records themselves are gone.
+  for (const doc of docs) {
+    await writeAudit({
+      userId: actor.userId,
+      username: actor.username,
+      action: "purge",
+      patientId: String(doc._id),
+      mrn: doc.mrn,
+      changes: [{ path: "record", from: "deleted", to: "purged (bulk)" }],
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+  }
+  return { ok: true, purged };
+}
+
 export async function restorePatient(
   input: { patientId: string },
   actor: Actor,
@@ -417,8 +540,26 @@ export async function findDuplicateMrn(mrn: string): Promise<PatientView | null>
   return doc ? toPatientView(doc) : null;
 }
 
-export async function listRecentPatients(limit = 20): Promise<PatientView[]> {
-  const docs = await Patient.find({ deletedAt: null })
+export async function listRecentPatients(
+  limit = 20,
+  scope: PatientScope = "active",
+): Promise<PatientView[]> {
+  const docs = await Patient.find(scopeFilter(scope))
+    .sort({ updatedAt: -1 })
+    .limit(limit);
+  return docs.map(toPatientView);
+}
+
+/**
+ * Every record in a scope, including soft-deleted ones - used by the home
+ * table's Archive and Deleted tabs. Archived records are the same rows as the
+ * active list plus `archivedAt`, so no separate query shape is needed.
+ */
+export async function listPatientsByScope(
+  scope: PatientScope,
+  limit = 1000,
+): Promise<PatientView[]> {
+  const docs = await Patient.find(scopeFilter(scope))
     .sort({ updatedAt: -1 })
     .limit(limit);
   return docs.map(toPatientView);

@@ -3,12 +3,14 @@
 // Home client: record search (MRN or name) with live duplicate awareness, new
 // patient, continue last record, and the recent-records table (server rows
 // merged with local IndexedDB copies so it also works with no network). Every
-// row carries a checkbox for bulk selection, plus Edit and Delete actions.
+// row carries a checkbox for bulk selection, plus Edit, Archive and Delete
+// actions. The table has three always-applied filters - Active, Archived and
+// Deleted - plus a manual refresh.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Trash2, RefreshCw } from "lucide-react";
+import { Archive, ArchiveRestore, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { db, type PatientLocal } from "@/lib/dexie";
 import {
   listLocalPatients,
@@ -22,6 +24,7 @@ import { countCompleteSections } from "@/lib/sections";
 import { CheckboxIcon } from "./CheckboxIcon";
 import { mrnFormatHint, isValidMrn } from "@/lib/mrn";
 import type { PatientView } from "@/lib/server/patients";
+import { recordScope } from "@/lib/patient-scope";
 import { DeleteConfirmationModal } from "@/components/DeleteConfirmationModal";
 
 interface HomeClientProps {
@@ -30,6 +33,13 @@ interface HomeClientProps {
 }
 
 type Row = { patient: PatientView | PatientLocal; serverId: string | null };
+
+/** Lifecycle bucket a row belongs to. Local-only drafts are always active. */
+type Scope = "active" | "archived" | "deleted";
+
+function rowScope(row: Row): Scope {
+  return recordScope(row.patient as { deletedAt?: string | null; archivedAt?: string | null });
+}
 
 function mergePatients(
   initial: PatientView[],
@@ -81,6 +91,10 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Row | null>(null);
   const [deleteMultiple, setDeleteMultiple] = useState<Row[] | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Row | null>(null);
+  const [purgeTarget, setPurgeTarget] = useState<Row | null>(null);
+  const [emptyDeletedOpen, setEmptyDeletedOpen] = useState(false);
+  const [scope, setScope] = useState<Scope>("active");
 
   const localPatients = useLiveQuery<PatientLocal[]>(
     () => (db.isOpen() ? listLocalPatients() : Promise.resolve([])),
@@ -89,6 +103,7 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
 
   const [serverPatients, setServerPatients] = useState<PatientView[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   // Subscribe to sync events to auto-refresh the patient list (debounced)
   useEffect(() => {
@@ -105,35 +120,66 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
     };
   }, []);
 
-  // Load server patients, re-triggered by refreshKey (sync events)
+  // Returning to the tab (e.g. after editing a record) re-reads the server.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        setRefreshKey((k) => k + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+
+  // Load server patients, re-triggered by refreshKey (sync events, edits,
+  // archive/delete/purge, tab focus, and the manual refresh button).
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      const response = await fetch("/api/patients?limit=1000");
-      if (!response.ok) return;
-      const body = await response.json();
-      const server = Array.isArray(body.patients) ? (body.patients as PatientView[]) : [];
-      if (!cancelled) setServerPatients(server);
-      // Reconcile: drop local IndexedDB records that no longer exist on the
-      // server (deleted remotely or on another device). Synced records are
-      // identified by their serverId; unsynced drafts (no serverId) are kept.
-      if (!cancelled && db.isOpen()) {
-        const serverClientIds = new Set(server.map((p) => p.clientId));
-        const local = await db.patients.toArray();
-        for (const record of local) {
-          const hasServerId = Boolean(record.serverId);
-          const notOnServer = hasServerId && !serverClientIds.has(record.clientId);
-          if (notOnServer) {
-            await deleteLocalPatient(record.clientId);
+      if (!navigator.onLine) {
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      try {
+        // Admins also need the deleted bucket, otherwise the Deleted filter has
+        // nothing to show and reconciliation would drop those local copies.
+        const wanted = role === "admin" ? "all" : "open";
+        const response = await fetch(`/api/patients?limit=1000&scope=${wanted}`);
+        if (!response.ok) return;
+        const body = await response.json();
+        const server = Array.isArray(body.patients) ? (body.patients as PatientView[]) : [];
+        if (cancelled) return;
+        setServerPatients(server);
+        // Reconcile: drop local IndexedDB records that no longer exist on the
+        // server (deleted remotely or on another device). Synced records are
+        // identified by their serverId; unsynced drafts (no serverId) are kept.
+        if (db.isOpen()) {
+          const serverClientIds = new Set(server.map((p) => p.clientId));
+          const local = await db.patients.toArray();
+          for (const record of local) {
+            const hasServerId = Boolean(record.serverId);
+            const notOnServer = hasServerId && !serverClientIds.has(record.clientId);
+            if (notOnServer) {
+              await deleteLocalPatient(record.clientId);
+            }
           }
         }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
-    if (navigator.onLine) void load();
+    void load();
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [refreshKey, role]);
+
+  // Manual refresh: same path as every automatic refresh.
+  const refreshNow = () => {
+    if (loading) return;
+    setRefreshKey((k) => k + 1);
+  };
 
   useEffect(() => {
     startSyncEngine();
@@ -172,7 +218,17 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
     [initialPatients, localPatients, serverPatients],
   );
 
-  const rows = useMemo<Row[]>(() => mergedPatients.slice(0, 50), [mergedPatients]);
+  // Split into the three lifecycle buckets. The filter below is applied to
+  // these in memory - selecting a filter changes the table immediately, with
+  // no extra request and no "apply" button.
+  const scoped = useMemo(() => {
+    const buckets: Record<Scope, Row[]> = { active: [], archived: [], deleted: [] };
+    for (const row of mergedPatients) buckets[rowScope(row)].push(row);
+    return buckets;
+  }, [mergedPatients]);
+
+  const scopeRows = scoped[scope];
+  const rows = useMemo<Row[]>(() => scopeRows.slice(0, 50), [scopeRows]);
 
   // Real-time search: empty query shows the recent records; otherwise filter
   // by MRN or by patient name as the user types. The pool is not capped at the
@@ -181,7 +237,7 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
     const q = query.trim().toLowerCase();
     const mrnQuery = query.trim().toUpperCase();
     if (!q) return rows;
-    const matches = mergedPatients.filter((row) => {
+    const matches = scopeRows.filter((row) => {
       const mrnStr = String(row.patient.mrn ?? "");
       const nameStr = String(row.patient.names ?? "");
       const mrnMatch = !mrnQuery || mrnStr.toUpperCase().includes(mrnQuery);
@@ -189,7 +245,7 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
       return mrnMatch || nameMatch;
     });
     return matches;
-  }, [mergedPatients, rows, query]);
+  }, [scopeRows, rows, query]);
 
   // Debounced name autocomplete: as the user types, suggest matching names.
   useEffect(() => {
@@ -347,6 +403,127 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
   const canEdit = role !== "viewer";
   const canDelete = role === "admin";
 
+  /** Returns a soft-deleted record to the active queue. */
+  const restoreOne = async (row: Row) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (row.serverId && online) {
+        const response = await fetch(`/api/patients/${row.serverId}/restore`, { method: "POST" });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error ?? "Failed to restore record.");
+        }
+      }
+      await deleteLocalPatient(row.patient.clientId);
+      setRefreshKey((k) => k + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Archive keeps the record in the dataset but hides it from the queue. */
+  const confirmArchiveOne = async () => {
+    if (!archiveTarget) return;
+    const row = archiveTarget;
+    setBusy(true);
+    try {
+      if (row.serverId && online) {
+        const response = await fetch(`/api/patients/${row.serverId}/archive`, { method: "POST" });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error ?? "Failed to archive record.");
+        }
+      }
+      // Mirror the archive locally so the row leaves this filter at once. Only
+      // the flag is touched: drafts and the sync queue must survive, because the
+      // record is still editable while archived.
+      if (db.isOpen()) {
+        await db.patients.update(row.patient.clientId, { archivedAt: new Date().toISOString() });
+      }
+      setSelected((prev) => {
+        const next = new Set(prev);
+        next.delete(row.patient.clientId);
+        return next;
+      });
+      setArchiveTarget(null);
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unarchiveOne = async (row: Row) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (row.serverId && online) {
+        const response = await fetch(`/api/patients/${row.serverId}/archive`, { method: "DELETE" });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error ?? "Failed to restore record to the queue.");
+        }
+      }
+      if (db.isOpen()) {
+        await db.patients.update(row.patient.clientId, { archivedAt: null });
+      }
+      setRefreshKey((k) => k + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Permanent removal of a single already-deleted record. */
+  const confirmPurgeOne = async () => {
+    if (!purgeTarget) return;
+    const row = purgeTarget;
+    setBusy(true);
+    try {
+      if (row.serverId && online) {
+        const response = await fetch(`/api/patients/${row.serverId}/purge`, { method: "DELETE" });
+        if (!response.ok && response.status !== 404) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error ?? "Failed to permanently delete record.");
+        }
+      }
+      await deleteLocalPatient(row.patient.clientId);
+      setPurgeTarget(null);
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** "Empty deleted": permanently removes every soft-deleted record. */
+  const confirmEmptyDeleted = async () => {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/patients/deleted", { method: "DELETE" });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error ?? "Failed to empty deleted records.");
+      }
+      if (db.isOpen() && localPatients) {
+        // Deleting the local copies keeps IndexedDB from holding rows the
+        // server no longer knows about.
+        for (const row of scoped.deleted) {
+          await deleteLocalPatient(row.patient.clientId);
+        }
+      }
+      setEmptyDeletedOpen(false);
+      setSelected(new Set());
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const openSection = (clientId: string, sectionId: string) => {
     router.push(`/patients/${clientId}/${sectionId}`);
   };
@@ -479,21 +656,79 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
       )}
 
       <div className="mt-16 overflow-x-auto">
+        {/* Filter bar: always applied, so the table changes as soon as a filter
+            is clicked. Also carries the manual refresh. */}
+        <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-border pb-3">
+          <span className="text-sm font-medium text-muted">Filter</span>
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Record filter">
+            {(
+              [
+                { id: "active" as Scope, label: "Active", show: true },
+                { id: "archived" as Scope, label: "Archived", show: canEdit },
+                { id: "deleted" as Scope, label: "Deleted", show: canDelete },
+              ] as const
+            )
+              .filter((tab) => tab.show)
+              .map((tab) => {
+                const count = scoped[tab.id].length;
+                const isActiveTab = scope === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={isActiveTab}
+                    onClick={() => setScope(tab.id)}
+                    className={`flex min-h-[36px] items-center gap-1.5 rounded-[5px] border px-3 text-sm font-medium transition-colors ${
+                      isActiveTab
+                        ? "border-accent bg-focus-tint text-accent"
+                        : "border-border text-muted hover:border-accent hover:text-accent"
+                    }`}
+                  >
+                    {tab.label}
+                    <span className="font-mono text-xs tabular-nums opacity-70">{count}</span>
+                  </button>
+                );
+              })}
+          </div>
+          {scope === "deleted" && canDelete && scoped.deleted.length > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setEmptyDeletedOpen(true)}
+              className="flex min-h-[36px] items-center gap-1.5 rounded-[5px] border border-error px-3 text-sm font-medium text-error hover:bg-error/10 disabled:opacity-50"
+            >
+              <Trash2 size={14} /> Empty deleted
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={refreshNow}
+            disabled={loading}
+            aria-label="Refresh records"
+            title="Refresh records"
+            className="ml-auto flex min-h-[36px] items-center gap-1.5 rounded-[5px] border border-border px-3 text-sm font-medium text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+          >
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+            {loading ? "Refreshing" : "Refresh"}
+          </button>
+        </div>
         <table className="w-full min-w-[640px] border-collapse text-sm">
           <thead>
             <tr className="border-b border-border text-left text-muted">
-              <th className="w-8 py-2 pr-1">
-                <label className="relative flex h-4 w-4 cursor-pointer items-center justify-center">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all records"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    className="peer sr-only"
-                  />
-                  <CheckboxIcon checked={allSelected} />
-                </label>
-              </th>
+              {scope === "active" && (
+                <th className="w-8 py-2 pr-1">
+                  <label className="relative flex h-4 w-4 cursor-pointer items-center justify-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all records"
+                      checked={allSelected}
+                      onChange={toggleAll}
+                      className="peer sr-only"
+                    />
+                    <CheckboxIcon checked={allSelected} />
+                  </label>
+                </th>
+              )}
               <th className="py-2 pr-3 font-medium">MRN</th>
               <th className="py-2 pr-3 font-medium">Name</th>
               <th className="py-2 pr-3 font-medium">Sections</th>
@@ -504,8 +739,14 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
           <tbody>
             {visibleRows.length === 0 && (
               <tr>
-                <td colSpan={6} className="py-3 text-muted">
-                  {query.trim() ? "No records found." : "No records yet."}
+                <td colSpan={scope === "active" ? 6 : 5} className="py-3 text-muted">
+                  {query.trim()
+                    ? "No records found."
+                    : scope === "archived"
+                      ? "No archived records."
+                      : scope === "deleted"
+                        ? "Deleted records are permanently removed here."
+                        : "No records yet."}
                 </td>
               </tr>
             )}
@@ -523,18 +764,20 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
                     isSelected ? "bg-focus-tint" : ""
                   }`}
                 >
-                  <td className="py-2 pr-1">
-                    <label className="relative flex h-4 w-4 cursor-pointer items-center justify-center">
-                      <input
-                        type="checkbox"
-                        aria-label={`Select record ${row.patient.mrn}`}
-                        checked={isSelected}
-                        onChange={() => toggleRow(row.patient.clientId)}
-                        className="peer sr-only"
-                      />
-                      <CheckboxIcon checked={isSelected} />
-                    </label>
-                  </td>
+                  {scope === "active" && (
+                    <td className="py-2 pr-1">
+                      <label className="relative flex h-4 w-4 cursor-pointer items-center justify-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select record ${row.patient.mrn}`}
+                          checked={isSelected}
+                          onChange={() => toggleRow(row.patient.clientId)}
+                          className="peer sr-only"
+                        />
+                        <CheckboxIcon checked={isSelected} />
+                      </label>
+                    </td>
+                  )}
                   <td className="py-2 pr-3 font-mono">
                     <a href={`/patients/${row.patient.clientId}/identification`} className="hover:text-accent">
                       {row.patient.mrn}
@@ -549,15 +792,90 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
                   </td>
                   <td className="py-2 pl-6 pr-0 text-right">
                     <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openSection(row.patient.clientId, "s9")}
-                        title="Open 30-day follow-up"
-                        className="min-h-[36px] whitespace-nowrap rounded-[5px] border border-accent px-3 text-sm font-medium text-accent hover:bg-focus-tint"
-                      >
-                        Follow_Up
-                      </button>
-                      {canDelete && (
+                      {scope !== "deleted" && (
+                        <button
+                          type="button"
+                          onClick={() => openSection(row.patient.clientId, "s9")}
+                          title="Open 30-day follow-up"
+                          className="min-h-[36px] whitespace-nowrap rounded-[5px] border border-accent px-3 text-sm font-medium text-accent hover:bg-focus-tint"
+                        >
+                          Follow_Up
+                        </button>
+                      )}
+                      {/* Active queue: move the record to the Archive filter.
+                          A synced record needs the server, so this is disabled
+                          offline; a device-only draft is archived locally. */}
+                      {scope === "active" && canEdit && (
+                        <button
+                          type="button"
+                          aria-label={`Archive record ${row.patient.mrn}`}
+                          title={
+                            Boolean(row.serverId) && !online
+                              ? "Archiving a synced record needs a connection"
+                              : "Archive"
+                          }
+                          disabled={busy || (Boolean(row.serverId) && !online)}
+                          onClick={() => setArchiveTarget(row)}
+                          className="flex h-9 w-9 items-center justify-center rounded-none border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+                        >
+                          <Archive size={15} />
+                        </button>
+                      )}
+                      {/* Archive filter: put it back and delete it. */}
+                      {scope === "archived" && (
+                        <>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              aria-label={`Restore record ${row.patient.mrn} to active`}
+                              title="Restore to active"
+                              disabled={busy}
+                              onClick={() => void unarchiveOne(row)}
+                              className="flex h-9 w-9 items-center justify-center rounded-none border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+                            >
+                              <ArchiveRestore size={15} />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              aria-label={`Delete record ${row.patient.mrn}`}
+                              title="Delete"
+                              disabled={busy}
+                              onClick={() => void deleteOne(row)}
+                              className="flex h-9 w-9 items-center justify-center rounded-none border border-border text-muted hover:border-error hover:text-error disabled:opacity-50"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {/* Deleted filter: recover it, or erase it forever. */}
+                      {scope === "deleted" && canDelete && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label={`Restore record ${row.patient.mrn}`}
+                            title="Restore"
+                            disabled={busy}
+                            onClick={() => void restoreOne(row)}
+                            className="flex h-9 w-9 items-center justify-center rounded-none border border-border text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+                          >
+                            <RotateCcw size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Permanently delete record ${row.patient.mrn}`}
+                            title="Delete permanently"
+                            disabled={busy}
+                            onClick={() => setPurgeTarget(row)}
+                            className="flex h-9 w-9 items-center justify-center rounded-none border border-border text-muted hover:border-error hover:text-error disabled:opacity-50"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </>
+                      )}
+                      {scope === "active" && canDelete && (
                         <button
                           type="button"
                           aria-label={`Delete record ${row.patient.mrn}`}
@@ -595,6 +913,36 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
         title="Delete Records"
         message={`Are you sure you want to delete ${deleteMultiple?.length} record${deleteMultiple?.length === 1 ? "" : "s"}? An admin can restore them later.`}
         confirmText="Delete"
+        cancelText="Cancel"
+      />
+
+      <DeleteConfirmationModal
+        isOpen={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onConfirm={confirmArchiveOne}
+        title="Archive Record"
+        message={`Archive ${archiveTarget?.patient.names ?? archiveTarget?.patient.mrn} (${archiveTarget?.patient.mrn})? It leaves the active list but stays in reports and exports, and can be restored at any time.`}
+        confirmText="Archive"
+        cancelText="Cancel"
+      />
+
+      <DeleteConfirmationModal
+        isOpen={!!purgeTarget}
+        onClose={() => setPurgeTarget(null)}
+        onConfirm={confirmPurgeOne}
+        title="Delete Permanently"
+        message={`Permanently delete ${purgeTarget?.patient.mrn}? This cannot be undone - the record cannot be restored afterwards.`}
+        confirmText="Delete forever"
+        cancelText="Cancel"
+      />
+
+      <DeleteConfirmationModal
+        isOpen={emptyDeletedOpen}
+        onClose={() => setEmptyDeletedOpen(false)}
+        onConfirm={confirmEmptyDeleted}
+        title="Empty Deleted"
+        message={`Permanently delete all ${scoped.deleted.length} deleted record${scoped.deleted.length === 1 ? "" : "s"}? This cannot be undone.`}
+        confirmText="Empty deleted"
         cancelText="Cancel"
       />
     </main>

@@ -154,6 +154,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
         await upsertLocalPatient({
           clientId: initialPatient.clientId,
           _id: initialPatient._id,
+          archivedAt: initialPatient.archivedAt ?? null,
           mrn: initialPatient.mrn ?? "",
           studyId: initialPatient.studyId,
           names: initialPatient.names,

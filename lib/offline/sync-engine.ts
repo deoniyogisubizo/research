@@ -30,6 +30,7 @@ export async function getPendingCount(): Promise<number> {
 export async function upsertLocalPatient(patient: {
   clientId: string;
   _id?: string;
+  archivedAt?: string | null;
   mrn: string;
   studyId: string | null;
   names: string | null;
@@ -57,6 +58,7 @@ export async function upsertLocalPatient(patient: {
   const record: PatientLocal = {
     ...patient,
     serverId: patient._id ?? existing?.serverId,
+    archivedAt: patient.archivedAt ?? existing?.archivedAt ?? null,
     base,
     dirtySections: existing?.dirtySections ?? [],
   };
@@ -401,6 +403,7 @@ async function applyResult(op: SyncOp, result: any): Promise<void> {
       await upsertLocalPatient({
         clientId: result.patient.clientId,
         _id: result.patient._id,
+        archivedAt: result.patient.archivedAt ?? null,
         mrn: result.patient.mrn,
         studyId: result.patient.studyId,
         names: result.patient.names,

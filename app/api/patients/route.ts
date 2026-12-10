@@ -4,8 +4,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { connectDB, warmDB } from "@/lib/db";
 import Patient from "@/models/Patient";
-import { getActor, requestMeta } from "@/lib/server/session";
-import { createPatient, listRecentPatients, toPatientView } from "@/lib/server/patients";
+import { getActor, hasRole, requestMeta } from "@/lib/server/session";
+import {
+  createPatient,
+  listPatientsByScope,
+  toPatientView,
+  type PatientScope,
+} from "@/lib/server/patients";
 
 // Pre-warm the DB connection pool on module load so the first request is fast.
 warmDB();
@@ -18,6 +23,8 @@ const createSchema = z.object({
   data: z.record(z.any()).optional(),
 });
 
+const SCOPES: PatientScope[] = ["active", "archived", "deleted", "open", "all"];
+
 export async function GET(request: Request) {
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -25,6 +32,17 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const mrn = url.searchParams.get("mrn")?.trim().toUpperCase();
   const limit = Math.min(Number(url.searchParams.get("limit") ?? 20), 1000);
+  const scopeParam = url.searchParams.get("scope") ?? "active";
+  const scope: PatientScope = (SCOPES as string[]).includes(scopeParam)
+    ? (scopeParam as PatientScope)
+    : "active";
+
+  // Only admins may list soft-deleted records. "open" and "all" still describe
+  // every non-deleted record so clerks can reconcile their local cache.
+  const revealsDeleted = scope === "deleted" || scope === "all";
+  if (revealsDeleted && !hasRole(actor, ["admin"])) {
+    return NextResponse.json({ error: "Only admins may view deleted records" }, { status: 403 });
+  }
 
   if (mrn) {
     const doc = await Patient.findOne({
@@ -34,7 +52,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ patients: doc ? [toPatientView(doc)] : [] });
   }
 
-  const patients = await listRecentPatients(limit);
+  const patients = await listPatientsByScope(scope, limit);
   return NextResponse.json({
     patients: patients.map((p) =>
       actor.role === "viewer"
