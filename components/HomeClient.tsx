@@ -151,17 +151,30 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
         const server = Array.isArray(body.patients) ? (body.patients as PatientView[]) : [];
         if (cancelled) return;
         setServerPatients(server);
-        // Reconcile: drop local IndexedDB records that no longer exist on the
-        // server (deleted remotely or on another device). Synced records are
-        // identified by their serverId; unsynced drafts (no serverId) are kept.
+        // Reconcile the local cache against what the server just said:
+        //  - a cached copy that is gone from the server entirely is stale
+        //  - a cached copy still on the server inherits its lifecycle state,
+        //    so a soft-deleted record is never filed under Active again
+        // Local-only drafts (no serverId, never seen by the server) are kept.
         if (db.isOpen()) {
-          const serverClientIds = new Set(server.map((p) => p.clientId));
+          const serverById = new Map(server.map((p) => [p.clientId, p]));
           const local = await db.patients.toArray();
           for (const record of local) {
-            const hasServerId = Boolean(record.serverId);
-            const notOnServer = hasServerId && !serverClientIds.has(record.clientId);
-            if (notOnServer) {
-              await deleteLocalPatient(record.clientId);
+            const match = record.serverId ? serverById.get(record.clientId) : undefined;
+            if (record.serverId && !match) {
+              // Purged remotely, or this device's copy is out of date.
+              await dropLocalCopy(record.clientId);
+              continue;
+            }
+            if (match) {
+              const nextDeleted = match.deletedAt ?? null;
+              const nextArchived = match.archivedAt ?? null;
+              if (record.deletedAt !== nextDeleted || record.archivedAt !== nextArchived) {
+                await db.patients.update(record.clientId, {
+                  deletedAt: nextDeleted,
+                  archivedAt: nextArchived,
+                });
+              }
             }
           }
         }
@@ -179,6 +192,19 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
   const refreshNow = () => {
     if (loading) return;
     setRefreshKey((k) => k + 1);
+  };
+
+  /**
+   * Remove a record's local cache entry. Failures are swallowed on purpose:
+   * an IndexedDB hiccup must not leave the table showing a stale row, and the
+   * next server read is authoritative either way.
+   */
+  const dropLocalCopy = async (clientId: string) => {
+    try {
+      await deleteLocalPatient(clientId);
+    } catch {
+      // ignore - reconciliation and the server fetch are the real source of truth
+    }
   };
 
   useEffect(() => {
@@ -352,13 +378,13 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
         // "Record not found" (404) means it was already deleted on the
         // server - clean up local and treat it as a successful delete.
         if (response.ok || response.status === 404) {
-          await deleteLocalPatient(row.patient.clientId);
+          await dropLocalCopy(row.patient.clientId);
         } else {
           const body = await response.json().catch(() => ({}));
           throw new Error(body.error ?? "Failed to delete record.");
         }
       } else {
-        await deleteLocalPatient(row.patient.clientId);
+        await dropLocalCopy(row.patient.clientId);
       }
       setSelected((prev) => {
         const next = new Set(prev);
@@ -366,6 +392,9 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
         return next;
       });
       setDeleteTarget(null);
+      // Re-read the server so the row moves to the Deleted filter at once
+      // instead of lingering in Active until something else refreshes.
+      setRefreshKey((k) => k + 1);
     } catch (err) {
       throw err;
     } finally {
@@ -377,22 +406,30 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
     if (!deleteMultiple) return;
     setBusy(true);
     try {
+      let failed = 0;
       for (const row of deleteMultiple) {
-        if (row.serverId && online) {
-          const response = await fetch(`/api/patients/${row.serverId}`, { method: "DELETE" });
-          if (response.ok || response.status === 404) {
-            // Already deleted on server -> just clean local
-            await deleteLocalPatient(row.patient.clientId);
+        try {
+          if (row.serverId && online) {
+            const response = await fetch(`/api/patients/${row.serverId}`, { method: "DELETE" });
+            if (response.ok || response.status === 404) {
+              // Already deleted on server -> just clean local
+              await dropLocalCopy(row.patient.clientId);
+            } else {
+              const body = await response.json().catch(() => ({}));
+              throw new Error(body.error ?? `Failed to delete ${row.patient.mrn}.`);
+            }
           } else {
-            const body = await response.json().catch(() => ({}));
-            throw new Error(body.error ?? `Failed to delete ${row.patient.mrn}.`);
+            await dropLocalCopy(row.patient.clientId);
           }
-        } else {
-          await deleteLocalPatient(row.patient.clientId);
+        } catch {
+          // Keep going: one bad row should not abandon the whole batch.
+          failed += 1;
         }
       }
       setSelected(new Set());
       setDeleteMultiple(null);
+      setRefreshKey((k) => k + 1);
+      if (failed > 0) throw new Error(`${failed} record${failed === 1 ? "" : "s"} could not be deleted.`);
     } catch (err) {
       throw err;
     } finally {
@@ -415,7 +452,7 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
           throw new Error(body.error ?? "Failed to restore record.");
         }
       }
-      await deleteLocalPatient(row.patient.clientId);
+      await dropLocalCopy(row.patient.clientId);
       setRefreshKey((k) => k + 1);
     } finally {
       setBusy(false);
@@ -488,7 +525,10 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
           throw new Error(body.error ?? "Failed to permanently delete record.");
         }
       }
-      await deleteLocalPatient(row.patient.clientId);
+      // The record no longer exists on the server, so its cached copy must go
+      // too - otherwise it lingers and, carrying no deletedAt, is filed under
+      // Active on the next reload.
+      await dropLocalCopy(row.patient.clientId);
       setPurgeTarget(null);
       setRefreshKey((k) => k + 1);
     } catch (err) {
@@ -507,11 +547,11 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
         const body = await response.json().catch(() => ({}));
         throw new Error(body.error ?? "Failed to empty deleted records.");
       }
-      if (db.isOpen() && localPatients) {
+      if (db.isOpen()) {
         // Deleting the local copies keeps IndexedDB from holding rows the
         // server no longer knows about.
         for (const row of scoped.deleted) {
-          await deleteLocalPatient(row.patient.clientId);
+          await dropLocalCopy(row.patient.clientId);
         }
       }
       setEmptyDeletedOpen(false);

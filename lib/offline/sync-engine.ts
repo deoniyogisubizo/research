@@ -31,6 +31,7 @@ export async function upsertLocalPatient(patient: {
   clientId: string;
   _id?: string;
   archivedAt?: string | null;
+  deletedAt?: string | null;
   mrn: string;
   studyId: string | null;
   names: string | null;
@@ -59,6 +60,9 @@ export async function upsertLocalPatient(patient: {
     ...patient,
     serverId: patient._id ?? existing?.serverId,
     archivedAt: patient.archivedAt ?? existing?.archivedAt ?? null,
+    // Keep the server's lifecycle state: a cached copy that lost its
+    // deletedAt would be filed under Active on the next reload.
+    deletedAt: patient.deletedAt ?? existing?.deletedAt ?? null,
     base,
     dirtySections: existing?.dirtySections ?? [],
   };
@@ -404,6 +408,7 @@ async function applyResult(op: SyncOp, result: any): Promise<void> {
         clientId: result.patient.clientId,
         _id: result.patient._id,
         archivedAt: result.patient.archivedAt ?? null,
+        deletedAt: result.patient.deletedAt ?? null,
         mrn: result.patient.mrn,
         studyId: result.patient.studyId,
         names: result.patient.names,

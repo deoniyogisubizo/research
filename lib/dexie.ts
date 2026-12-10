@@ -13,6 +13,10 @@ export interface PatientLocal {
   serverId?: string;
   /** Set once the record leaves the working queue; still part of the dataset. */
   archivedAt?: string | null;
+  /** Set once the record is soft-deleted, so a cached copy is not mistaken for
+   *  an active record. Local records never had this, which is why deleted
+   *  records kept reappearing under the Active filter. */
+  deletedAt?: string | null;
   mrn: string;
   studyId: string | null;
   names: string | null;

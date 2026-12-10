@@ -155,6 +155,7 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
           clientId: initialPatient.clientId,
           _id: initialPatient._id,
           archivedAt: initialPatient.archivedAt ?? null,
+          deletedAt: initialPatient.deletedAt ?? null,
           mrn: initialPatient.mrn ?? "",
           studyId: initialPatient.studyId,
           names: initialPatient.names,
