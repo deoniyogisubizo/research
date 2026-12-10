@@ -2,7 +2,7 @@
 
 // Date input with a "Today" button beside it.
 
-import { isoDay } from "@/lib/dates";
+import { isoDay, toDayInput } from "@/lib/dates";
 
 interface DateWithTodayProps {
   id: string;
@@ -14,14 +14,19 @@ interface DateWithTodayProps {
 }
 
 export function DateWithToday({ id, label, value, error, onChange, onEnter }: DateWithTodayProps) {
+  // <input type="date"> only accepts YYYY-MM-DD. Mongo hands dates back as ISO
+  // datetimes, so normalise here too: without this the browser drops the value
+  // and the field looks unsaved after navigating away and back.
+  const dayValue = toDayInput(value);
+
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <input
         id={id}
         type="date"
         aria-label={label}
         aria-invalid={Boolean(error)}
-        value={value ?? ""}
+        value={dayValue ?? ""}
         onChange={(event) => onChange(event.target.value || null)}
         onKeyDown={(event) => {
           if (event.key === "Enter") onEnter?.(event.shiftKey);
@@ -30,13 +35,25 @@ export function DateWithToday({ id, label, value, error, onChange, onEnter }: Da
           error ? "border-error" : "border-border"
         } focus:border-[var(--accent)] focus:shadow-none focus:outline-none`}
       />
-      <button
-        type="button"
-        onClick={() => onChange(isoDay(new Date()))}
-        className="min-h-[40px] shrink-0 rounded border border-border px-2 py-1 text-muted hover:border-accent hover:text-accent"
-      >
-        Today
-      </button>
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onChange(isoDay(new Date()))}
+          className="min-h-[40px] rounded border border-border px-2 py-1 text-muted hover:border-accent hover:text-accent"
+        >
+          Today
+        </button>
+        {dayValue && (
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            className="min-h-[40px] rounded border border-border px-2 py-1 text-muted hover:border-accent hover:text-accent"
+            aria-label={`Clear ${label}`}
+          >
+            Clear
+          </button>
+        )}
+      </div>
       {error && <p className="mt-1 text-error">{error}</p>}
     </div>
   );

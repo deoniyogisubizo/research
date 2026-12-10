@@ -12,6 +12,7 @@ import { NumberWithUnit } from "./NumberWithUnit";
 import { DateWithToday } from "./DateWithToday";
 import { SearchableSelect } from "./SearchableSelect";
 import { Plus, Trash2 } from "lucide-react";
+import { toDayInput } from "@/lib/dates";
 
 interface FieldRendererProps {
   field: FieldDef;
@@ -220,7 +221,7 @@ export function FieldRenderer({
                       <DateWithToday
                         id={`${field.key}.${index}.${sub.key}`}
                         label={sub.label}
-                        value={typeof subValue === "string" ? subValue : null}
+                        value={toDayInput(subValue)}
                         onChange={(next) => updateItem(index, sub.key, next)}
                         onEnter={onEnter}
                       />

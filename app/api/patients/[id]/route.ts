@@ -81,7 +81,17 @@ export async function DELETE(_request: Request, { params }: { params: { id: stri
   if (!hasRole(actor, ["admin"])) {
     return NextResponse.json({ error: "Only admins can delete records" }, { status: 403 });
   }
-  const result = await softDeletePatient({ patientId: params.id }, actor, requestMeta(_request));
+  // Accept both MongoDB _id and clientId (like GET endpoint)
+  const isObjectId = /^[a-f\d]{24}$/i.test(params.id);
+  let patientId = isObjectId ? params.id : "";
+  if (!isObjectId) {
+    const doc = await Patient.findOne({ clientId: params.id, deletedAt: null }).select("_id").lean<{ _id: Types.ObjectId }>();
+    patientId = doc?._id?.toString() ?? "";
+  }
+  if (!patientId) {
+    return NextResponse.json({ error: "Record not found", code: "not_found" }, { status: 404 });
+  }
+  const result = await softDeletePatient({ patientId }, actor, requestMeta(_request));
   if (!result.ok) {
     return NextResponse.json({ error: result.error, code: result.code }, { status: result.code === "not_found" ? 404 : 400 });
   }

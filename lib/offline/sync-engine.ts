@@ -400,6 +400,7 @@ async function applyResult(op: SyncOp, result: any): Promise<void> {
         : result.patient.data;
       await upsertLocalPatient({
         clientId: result.patient.clientId,
+        _id: result.patient._id,
         mrn: result.patient.mrn,
         studyId: result.patient.studyId,
         names: result.patient.names,

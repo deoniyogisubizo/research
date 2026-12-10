@@ -13,6 +13,41 @@ export function isoDay(date: Date | string | null | undefined): string | null {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/**
+ * Normalises any stored date value into the `YYYY-MM-DD` string that
+ * `<input type="date">` requires.
+ *
+ * Mongo stores these fields as BSON Dates, so they come back over JSON as
+ * full ISO datetimes (`2026-07-12T00:00:00.000Z`). Browsers reject that
+ * format and render an empty date input, which made saved dates look
+ * unsaved after navigating away and back.
+ *
+ * Timezone-safe: the `YYYY-MM-DD` prefix of a string is used verbatim, so a
+ * date is never shifted a day by the client's UTC offset.
+ */
+export function toDayInput(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    return isoDay(value);
+  }
+
+  if (typeof value === "string") {
+    // Already a plain day.
+    const plain = /^(\d{4}-\d{2}-\d{2})$/.exec(value);
+    if (plain) return plain[1];
+    // ISO datetime (or Mongo BSON string): keep the calendar day as written.
+    const prefix = /^(\d{4}-\d{2}-\d{2})T/.exec(value);
+    if (prefix) return prefix[1];
+    // Any other parseable string falls back to local date parts.
+    return isoDay(value);
+  }
+
+  if (typeof value === "number") return isoDay(new Date(value));
+  return null;
+}
+
 export function formatDay(date: Date | string | null | undefined): string {
   const d = toDate(date);
   if (!d) return "-";

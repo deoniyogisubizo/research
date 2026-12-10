@@ -100,7 +100,7 @@ export const authOptions: NextAuthOptions = {
     }),
   ],
   session: { strategy: "jwt", maxAge: SESSION_MAX_AGE },
-  pages: { signIn: "/login" },
+  pages: { signIn: "/login", error: "/login" },
   // NEXTAUTH_URL must be set to the public URL in every environment.
   secret: process.env.NEXTAUTH_SECRET,
   callbacks: {

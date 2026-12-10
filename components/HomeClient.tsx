@@ -37,12 +37,29 @@ function mergePatients(
   server: PatientView[],
 ): Row[] {
   const merged = new Map<string, Row>();
+  // 1. Start with initial (SSR) patients - they have correct serverId from _id
   for (const patient of initial) {
     merged.set(patient.clientId, { patient, serverId: patient._id });
   }
+  // 2. Add local patients ONLY if not already present, or if they have a valid serverId
+  // Local patients without serverId are unsynced drafts - keep them but don't overwrite synced records
   for (const localPatient of local) {
-    merged.set(localPatient.clientId, { patient: localPatient, serverId: localPatient.serverId ?? null });
+    const existing = merged.get(localPatient.clientId);
+    const hasValidServerId = Boolean(localPatient.serverId);
+    if (!existing || (hasValidServerId && !existing.serverId)) {
+      merged.set(localPatient.clientId, { patient: localPatient, serverId: localPatient.serverId ?? null });
+    } else if (existing && !hasValidServerId) {
+      // Keep existing (synced) record but merge local dirty sections
+      const existingPatient = existing.patient as PatientLocal;
+      if (localPatient.dirtySections?.length) {
+        merged.set(localPatient.clientId, {
+          patient: { ...existingPatient, ...localPatient, dirtySections: localPatient.dirtySections },
+          serverId: existing.serverId,
+        });
+      }
+    }
   }
+  // 3. Server patients (from API fetch) ALWAYS take priority - they have the truth
   for (const patient of server) {
     merged.set(patient.clientId, { patient, serverId: patient._id });
   }
@@ -95,7 +112,22 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
       const response = await fetch("/api/patients?limit=1000");
       if (!response.ok) return;
       const body = await response.json();
-      if (!cancelled) setServerPatients(Array.isArray(body.patients) ? (body.patients as PatientView[]) : []);
+      const server = Array.isArray(body.patients) ? (body.patients as PatientView[]) : [];
+      if (!cancelled) setServerPatients(server);
+      // Reconcile: drop local IndexedDB records that no longer exist on the
+      // server (deleted remotely or on another device). Synced records are
+      // identified by their serverId; unsynced drafts (no serverId) are kept.
+      if (!cancelled && db.isOpen()) {
+        const serverClientIds = new Set(server.map((p) => p.clientId));
+        const local = await db.patients.toArray();
+        for (const record of local) {
+          const hasServerId = Boolean(record.serverId);
+          const notOnServer = hasServerId && !serverClientIds.has(record.clientId);
+          if (notOnServer) {
+            await deleteLocalPatient(record.clientId);
+          }
+        }
+      }
     };
     if (navigator.onLine) void load();
     return () => {
@@ -261,7 +293,11 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
     try {
       if (row.serverId && online) {
         const response = await fetch(`/api/patients/${row.serverId}`, { method: "DELETE" });
-        if (!response.ok) {
+        // "Record not found" (404) means it was already deleted on the
+        // server - clean up local and treat it as a successful delete.
+        if (response.ok || response.status === 404) {
+          await deleteLocalPatient(row.patient.clientId);
+        } else {
           const body = await response.json().catch(() => ({}));
           throw new Error(body.error ?? "Failed to delete record.");
         }
@@ -288,7 +324,10 @@ export function HomeClient({ role, initialPatients }: HomeClientProps) {
       for (const row of deleteMultiple) {
         if (row.serverId && online) {
           const response = await fetch(`/api/patients/${row.serverId}`, { method: "DELETE" });
-          if (!response.ok) {
+          if (response.ok || response.status === 404) {
+            // Already deleted on server -> just clean local
+            await deleteLocalPatient(row.patient.clientId);
+          } else {
             const body = await response.json().catch(() => ({}));
             throw new Error(body.error ?? `Failed to delete ${row.patient.mrn}.`);
           }

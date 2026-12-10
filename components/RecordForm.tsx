@@ -21,7 +21,7 @@ import {
 } from "@/lib/custom-questions";
 import { hiddenFieldValues, isConditionalAndVisible } from "@/lib/rules";
 import { deriveSection, applyDerived } from "@/lib/derived";
-import { isoDay } from "@/lib/dates";
+import { isoDay, toDayInput } from "@/lib/dates";
 import { computeSectionStatuses } from "@/lib/sections";
 import {
   buildFollowupSection,
@@ -190,7 +190,10 @@ export function RecordForm({ initialPatient, initialSection, customQuestions, to
   const mergeSectionData = useCallback(async (sectionId: string, serverData: Record<string, any>): Promise<Record<string, any>> => {
     const localPatient = await getLocalPatient(patient.clientId);
     if (!localPatient) return normalizeSection(sectionId, serverData);
-    const localSectionData = localPatient.data?.[sectionDataKey(sectionId)] ?? {};
+    // Normalise the local snapshot too: older IndexedDB copies hold Date
+    // objects / ISO datetimes that would otherwise override the server value
+    // with something <input type="date"> cannot display.
+    const localSectionData = normalizeSection(sectionId, localPatient.data ?? {});
     return { ...normalizeSection(sectionId, serverData), ...localSectionData };
   }, [patient.clientId]);
 
@@ -765,8 +768,10 @@ function normalizeSection(sectionId: string, data: Record<string, any>): Record<
   const result: Record<string, any> = {};
   for (const field of section.fields) {
     let value = source[field.key] ?? null;
-    if (field.kind === "date" && value && !(typeof value === "string")) {
-      value = isoDay(new Date(value));
+    if (field.kind === "date") {
+      // Every stored shape (BSON Date, ISO datetime, YYYY-MM-DD) collapses to
+      // the day string <input type="date"> needs, so saved dates stay visible.
+      value = toDayInput(value);
     }
     result[field.key] = value;
     if (field.other) {

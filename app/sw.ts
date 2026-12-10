@@ -4,7 +4,6 @@
 import {
   Serwist,
   NetworkFirst,
-  StaleWhileRevalidate,
   CacheFirst,
   ExpirationPlugin,
   CacheableResponsePlugin,
@@ -19,6 +18,11 @@ const serwist = new Serwist({
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
+  // v2: previous caches are purged on activate. v1 cached /api/patients/*
+  // responses (including DELETE), which replayed stale "Record not found"
+  // errors and resurrected deleted records. API traffic is never cached now.
+  cacheId: "v2",
+  precacheOptions: { cleanupOutdatedCaches: true },
   runtimeCaching: [
     // Pages and the app shell: network first so new deploys are picked up, with
     // a cache fallback so the app opens with no network.
@@ -30,16 +34,9 @@ const serwist = new Serwist({
         plugins: [new CacheableResponsePlugin({ statuses: [200] })],
       }),
     },
-    // Patient list and record reads: stale-while-revalidate.
-    {
-      matcher: ({ url, sameOrigin }) =>
-        sameOrigin && (url.pathname === "/api/patients" || url.pathname.startsWith("/api/patients/")),
-      handler: new StaleWhileRevalidate({
-        cacheName: "api-patients",
-        plugins: [new CacheableResponsePlugin({ statuses: [0, 200] })],
-      }),
-    },
-    // Static assets: cache first, they are content-hashed by Next.js.
+    // API responses are intentionally NOT cached. They are session-scoped and
+    // include mutations (POST/PATCH/DELETE); caching them replays stale data
+    // and resurrected deleted records. Offline reads come from IndexedDB.
     {
       matcher: ({ request, sameOrigin }) =>
         sameOrigin && ["style", "script", "font", "image"].includes(request.destination),

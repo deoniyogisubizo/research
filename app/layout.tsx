@@ -4,6 +4,7 @@ import "./globals.css";
 import { ThemeScript } from "@/components/ThemeScript";
 import { Providers } from "@/components/Providers";
 import { IdleGuard } from "@/components/IdleGuard";
+import { ServiceWorkerCleanup } from "@/components/ServiceWorkerCleanup";
 
 // Self-hosted IBM Plex (latin subset) through next/font/local so the build
 // never depends on the Google Fonts network.
@@ -54,6 +55,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ThemeScript />
       </head>
       <body>
+        <ServiceWorkerCleanup />
         <Providers>
           <IdleGuard>{children}</IdleGuard>
         </Providers>

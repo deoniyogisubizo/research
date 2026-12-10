@@ -8,7 +8,7 @@
 // its own s9 snapshot under data.s9_followup.daily[YYYY-MM-DD], and the flat s9
 // fields mirror the latest saved day so reports and Excel exports keep working.
 
-import { addDays, isoDay, toDate } from "./dates";
+import { addDays, isoDay, toDate, toDayInput } from "./dates";
 import { fieldsOf } from "@/config/fields";
 
 export const FOLLOWUP_TOTAL_DAYS = 30;
@@ -115,7 +115,13 @@ export function followupFieldsFromEntry(
   const source = entry ?? {};
   const out: Record<string, any> = {};
   for (const field of fieldsOf("s9")) {
-    out[field.key] = source[field.key] ?? null;
+    let value = source[field.key] ?? null;
+    if (field.kind === "date") {
+      // Same normalisation the other sections use so a saved date is not
+      // rendered as an empty <input type="date"> after navigating back.
+      value = toDayInput(value);
+    }
+    out[field.key] = value;
     if (field.other) out[`${field.key}Other`] = source[`${field.key}Other`] ?? null;
   }
   return out;
