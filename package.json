@@ -20,6 +20,7 @@
     "db:seed:demo": "tsx scripts/db-seed-demo.ts",
     "db:clear-demo": "tsx scripts/db-clear-demo.ts",
     "db:verify": "tsx scripts/db-verify.ts",
+    "passcode:hash": "tsx scripts/passcode-hash.ts",
     "verify:export": "tsx scripts/verify-export.ts",
     "e2e": "tsx scripts/e2e-check.ts",
     "migrate": "tsx scripts/migrations/run.ts"

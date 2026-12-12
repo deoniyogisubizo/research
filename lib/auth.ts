@@ -3,9 +3,19 @@
 // the active accounts (admins first, then clerks, then viewers). Passcodes are
 // bcrypt hashes, cost 12. Failed attempts are throttled per IP and the UI
 // blocks itself after 5 wrong tries.
+//
+// Two verification sources, in order:
+//   1. AUTH_PASSCODE_HASH_B64 — a base64-encoded bcrypt hash in the
+//      environment. Unlocking is one bcrypt comparison (~250 ms) with no
+//      database round trip, so the hosted login stays fast even when MongoDB
+//      Atlas is unreachable or blocked.
+//   2. the database accounts (previous behaviour) when the hash is not set —
+//      used for local development and multi-account deployments.
+// Generate a hash with: npm run passcode:hash -- 1234
 
 import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
+import bcrypt from "bcryptjs";
 import User from "@/models/User";
 import { connectDB } from "./db";
 import { writeAudit } from "./audit";
@@ -13,6 +23,54 @@ import { SESSION_MAX_AGE } from "./constants";
 import { isValidPasscode } from "./passcode";
 const MAX_ATTEMPTS = 5;
 const THROTTLE_MS = 15 * 60 * 1000;
+
+type Role = "admin" | "clerk" | "viewer";
+
+interface EnvAccount {
+  id: string;
+  username: string;
+  fullName: string;
+  role: Role;
+}
+
+/**
+ * The bcrypt hash configured in the environment, or null when unset.
+ * Two accepted forms:
+ *   AUTH_PASSCODE_HASH_B64 — base64 of the hash (recommended: `$` characters
+ *     are expanded away by .env file parsers, which silently empties them)
+ *   AUTH_PASSCODE_HASH    — the raw hash (only safe in dashboards that store
+ *     the value literally, such as the Vercel project settings)
+ */
+function envPasscodeHash(): string | null {
+  const base64 = process.env.AUTH_PASSCODE_HASH_B64?.trim();
+  if (base64) {
+    try {
+      const decoded = Buffer.from(base64, "base64").toString("utf8").trim();
+      if (decoded.startsWith("$2")) return decoded;
+    } catch {
+      // fall through to the plain variable
+    }
+  }
+  const plain = process.env.AUTH_PASSCODE_HASH?.trim();
+  return plain || null;
+}
+
+/** Identity behind the environment passcode hash, or null when unset. */
+function envPasscodeAccount(): { account: EnvAccount; hash: string } | null {
+  const hash = envPasscodeHash();
+  if (!hash) return null;
+  return {
+    hash,
+    account: {
+      // A valid ObjectId shape keeps `User.findById` on other pages returning
+      // null (handled) instead of throwing a CastError.
+      id: process.env.AUTH_PASSCODE_USER_ID || "000000000000000000000001",
+      username: process.env.AUTH_PASSCODE_USER || "admin",
+      fullName: process.env.AUTH_PASSCODE_NAME || process.env.AUTH_PASSCODE_USER || "admin",
+      role: (process.env.AUTH_PASSCODE_ROLE as Role) || "admin",
+    },
+  };
+}
 
 interface ThrottleEntry {
   failures: number;
@@ -67,6 +125,33 @@ export const authOptions: NextAuthOptions = {
           (request?.headers?.["x-real-ip"] as string | undefined) ??
           "local";
         if (checkPasscodeThrottle(ip).blocked) return null;
+
+        // Fast path: compare against the hash configured in the environment.
+        // No database connection is opened, so the unlock is not affected by
+        // an unreachable or slow MongoDB cluster.
+        const envCredentials = envPasscodeAccount();
+        if (envCredentials) {
+          const matched = await bcrypt.compare(passcode, envCredentials.hash);
+          if (!matched) {
+            recordFailure(ip);
+            return null;
+          }
+          clearFailures(ip);
+          const account = envCredentials.account;
+          // Audit trail is best effort: the database may be down.
+          writeAudit({
+            userId: account.id,
+            username: account.username,
+            action: "login",
+          }).catch(() => {});
+          return {
+            id: account.id,
+            name: account.fullName,
+            email: null,
+            username: account.username,
+            role: account.role,
+          } as any;
+        }
 
         let users;
         try {
