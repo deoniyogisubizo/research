@@ -82,8 +82,10 @@ function LoginForm() {
     setLockedUntil(null);
   };
 
-  const attempt = async (code: string) => {
-    if (busy || lockedUntil) return;
+  const attempt = async (code: string, retried = false) => {
+    // `retried` re-enters while busy, so only honour the busy guard on the
+    // first pass.
+    if (lockedUntil || (busy && !retried)) return;
     if (!isValidPasscode(code)) {
       setError(`Passcode must be at least ${MIN_PASSCODE_LENGTH} digits.`);
       setPasscode("");
@@ -92,8 +94,32 @@ function LoginForm() {
     }
     setBusy(true);
     setError("");
-    const result = await signIn("credentials", { passcode: code, redirect: false });
-    if (result?.error) {
+    let unreachable = false;
+    let wrongPasscode = false;
+    try {
+      const result = await signIn("credentials", { passcode: code, redirect: false });
+      if (result?.error === "DatabaseUnavailable") unreachable = true;
+      else if (result?.error) wrongPasscode = true;
+    } catch {
+      // signIn itself failed (offline, DNS, aborted request): same class as an
+      // unreachable database.
+      unreachable = true;
+    }
+    if (unreachable) {
+      // The server or the database was not reachable — that is not a passcode
+      // problem and must never trigger the device lock. Retry once, then say so
+      // plainly so the clerk knows to check the connection instead of retyping.
+      if (!retried) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        return attempt(code, true);
+      }
+      setBusy(false);
+      setPasscode("");
+      setError("Cannot reach the server right now. Check your connection and try again.");
+      inputRef.current?.focus();
+      return;
+    }
+    if (wrongPasscode) {
       setBusy(false);
       setPasscode("");
       registerFailure();
@@ -103,8 +129,9 @@ function LoginForm() {
     }
     clearFailures();
     // Cache the profile so the clerk can keep working offline for up to 72 h.
-    const response = await fetch("/api/session-profile");
-    if (response.ok) {
+    // Never let a hiccup here block the redirect.
+    const response = await fetch("/api/session-profile").catch(() => null);
+    if (response?.ok) {
       const profile = await response.json();
       if (profile?.username) {
         await cacheUserProfile({ ...profile, cachedAt: Date.now() });

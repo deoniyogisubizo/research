@@ -68,10 +68,20 @@ export const authOptions: NextAuthOptions = {
           "local";
         if (checkPasscodeThrottle(ip).blocked) return null;
 
-        await connectDB();
-        // Active accounts, admins first so the shared passcode unlocks the
-        // administrator session when the passcode belongs to one.
-        const users = await User.find({ active: true }).sort({ role: 1, createdAt: 1 });
+        let users;
+        try {
+          await connectDB();
+          // Active accounts, admins first so the shared passcode unlocks the
+          // administrator session when the passcode belongs to one.
+          users = await User.find({ active: true }).sort({ role: 1, createdAt: 1 });
+        } catch (error) {
+          // A database outage is not a wrong passcode: throw a distinct error so
+          // the UI can say "try again later" instead of "incorrect passcode",
+          // and so a transient failure never counts as a failed attempt (which
+          // would lock the device for 15 minutes).
+          console.error("[auth] database unavailable during login:", error instanceof Error ? error.message : error);
+          throw new Error("DatabaseUnavailable");
+        }
         for (const user of users) {
           if (user.isLocked()) continue;
           if (await user.verifyPassword(passcode)) {
