@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function UsersPage() {
   const session = await getServerSession(authOptions);
-  if (!session) redirect("/login");
+  if (!session) redirect("/login?callbackUrl=%2Fadmin%2Fusers");
   if (session.user.role !== "admin") redirect("/");
   return (
     <>

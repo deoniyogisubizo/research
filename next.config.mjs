@@ -24,9 +24,10 @@ const nextConfig = {
     },
     optimizePackageImports: ["lucide-react", "exceljs", "zod"],
   },
-  // Reduce bundle by not including dev-only code
+  // Reduce bundle by not including dev-only code (keep error/warn so
+  // misconfiguration and API failures are still diagnosable in production).
   compiler: {
-    removeConsole: process.env.NODE_ENV === "production",
+    removeConsole: process.env.NODE_ENV === "production" ? { exclude: ["error", "warn"] } : false,
   },
 };
 

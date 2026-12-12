@@ -23,7 +23,7 @@ export default async function RecordPage({
   params: { id: string; section: string };
 }) {
   const session = await getServerSession(authOptions);
-  if (!session) redirect("/login");
+  if (!session) redirect(`/login?callbackUrl=${encodeURIComponent(`/patients/${params.id}/${params.section}`)}`);
   if (session.user.role === "viewer") redirect("/");
 
   await connectDB();

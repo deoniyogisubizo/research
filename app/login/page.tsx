@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signIn, useSession } from "next-auth/react";
 import { KeyRound, Loader2 } from "lucide-react";
@@ -26,11 +26,27 @@ function LoginForm() {
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Where to go once the passcode is accepted. Route protection (middleware and
+  // the per-page guards) sends the user here with `?callbackUrl=<path>` so the
+  // recent page is restored after unlocking; `?from=` is kept as a legacy
+  // alias. Only relative paths are accepted so /login cannot be used as an
+  // open redirect onto another origin.
+  const returnTo = useMemo(() => {
+    if (typeof window === "undefined") return "/";
+    const params = new URLSearchParams(window.location.search);
+    // `callbackUrl` is what the route protection sends; `from` is a legacy alias.
+    const next = (params.get("callbackUrl") ?? params.get("from"))?.trim();
+    if (!next || !next.startsWith("/") || next.startsWith("//")) return "/";
+    return next;
+  }, []);
+
   useEffect(() => {
+    // Already unlocked (revisit or expired session refreshed in another tab):
+    // go back to the page the clerk came from instead of always the dashboard.
     if (status === "authenticated") {
-      router.replace("/");
+      router.replace(returnTo);
     }
-  }, [status, router]);
+  }, [status, router, returnTo]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -99,8 +115,8 @@ function LoginForm() {
       }
     }
     setBusy(false);
-    const from = new URLSearchParams(window.location.search).get("from");
-    router.replace(from ?? "/");
+    // Return to the page the clerk was on before the passcode screen.
+    router.replace(returnTo);
   };
 
   const onChange = (value: string) => {

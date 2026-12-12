@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const session = await getServerSession(authOptions);
-  if (!session) redirect("/login");
+  if (!session) redirect("/login?callbackUrl=%2F");
   await connectDB();
   const patients = await listRecentPatients(20);
   return (

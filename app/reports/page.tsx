@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ReportsPage() {
   const session = await getServerSession(authOptions);
-  if (!session) redirect("/login");
+  if (!session) redirect("/login?callbackUrl=%2Freports");
   if (session.user.role === "clerk") redirect("/");
   return <ReportsClient role={session.user.role} />;
 }

@@ -81,7 +81,12 @@ E2E_PASSCODE=<admin passcode> npm run e2e   # login, create, section update, syn
 Vercel:
 
 1. Import the repository, set the environment variables from `.env.example` in the project settings
-   (never commit `.env.local`).
+   (never commit `.env.local`). `NEXTAUTH_URL` must be the **public deployment origin**
+   (e.g. `https://research-mu-sand.vercel.app`, no trailing slash) and **not** the
+   `http://localhost:3000` development default: NextAuth prefers it over the request host, so a
+   localhost value sends every post-login/sign-out redirect to `http://localhost:3000` and drops
+   the secure session cookie on the live site. If the variable is left unset on Vercel, the
+   forwarded request host is used instead, which also works.
 2. Build command `npm run build`, output default. The Serwist service worker is built by the
    production build and served from `/sw.js`.
 3. Run the one-off commands against the production database: `npm run db:indexes` and

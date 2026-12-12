@@ -104,6 +104,39 @@ export const authOptions: NextAuthOptions = {
   // NEXTAUTH_URL must be set to the public URL in every environment.
   secret: process.env.NEXTAUTH_SECRET,
   callbacks: {
+    // Every redirect NextAuth hands to the browser (post-login, sign-out,
+    // error, and the callbackUrl cookie) is resolved here. The default
+    // implementation rewrites relative URLs against `baseUrl` and returns
+    // `baseUrl` itself for anything that does not match its origin — so a
+    // misconfigured NEXTAUTH_URL (e.g. a leftover http://localhost:3000 on a
+    // public deployment) turns `/login` into http://localhost:3000/login and
+    // kicks the user off the host. This callback keeps redirects on the host
+    // the request came from instead of trusting baseUrl:
+    //   • relative targets stay relative (the browser resolves them against
+    //     the current origin, which is always the right host);
+    //   • absolute targets are only passed through when they share the base
+    //     origin, and are reduced to their path when that base is a localhost
+    //     URL on a deployment (stale callback-url cookie);
+    //   • anything else falls back to "/" — never to baseUrl.
+    async redirect({ url, baseUrl }) {
+      if (url.startsWith("/") && !url.startsWith("//")) return url;
+      try {
+        const target = new URL(url);
+        const base = new URL(baseUrl);
+        const isLocalBase = /^(localhost|127\.0\.0\.1)(:|$)/.test(base.hostname);
+        if (target.origin === base.origin) {
+          if (isLocalBase && process.env.NODE_ENV === "production") {
+            // Base is a loopback address on a deployment: drop the origin and
+            // keep the path so the browser stays where it already is.
+            return `${target.pathname}${target.search}${target.hash}`;
+          }
+          return url;
+        }
+      } catch {
+        // Malformed URL: fall through to the safe default.
+      }
+      return "/";
+    },
     async jwt({ token, user, trigger, session }) {
       if (user) {
         token.uid = user.id;

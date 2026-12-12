@@ -14,13 +14,13 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const session = await getServerSession(authOptions);
-  if (!session) redirect("/login");
+  if (!session) redirect("/login?callbackUrl=%2Fsettings");
 
   await connectDB();
   const user = (await User.findById(session.user.id)
     .select("username fullName role active")
     .lean()) as { username: string; fullName: string; role: Role; active: boolean } | null;
-  if (!user || !user.active) redirect("/login");
+  if (!user || !user.active) redirect("/login?callbackUrl=%2Fsettings");
   const questions = user.role === "admin" ? await loadFormQuestions() : [];
 
   return (
