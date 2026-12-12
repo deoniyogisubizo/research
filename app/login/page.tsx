@@ -43,7 +43,7 @@ function LoginForm() {
   useEffect(() => {
     // Already unlocked (revisit or expired session refreshed in another tab):
     // go back to the page the clerk came from instead of always the dashboard.
-    if (status === "authenticated") {
+    if (status === "authenticated" && returnTo !== window.location.pathname) {
       router.replace(returnTo);
     }
   }, [status, router, returnTo]);

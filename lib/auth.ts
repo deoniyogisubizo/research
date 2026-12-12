@@ -13,6 +13,10 @@
 //      used for local development and multi-account deployments.
 // Generate a hash with: npm run passcode:hash -- 1234
 
+// Must be imported before anything that reads NextAuth's origin: see the note
+// in that file about instances agreeing on the cookie name.
+import "./auth-env";
+
 import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
